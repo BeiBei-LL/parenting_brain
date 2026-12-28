@@ -1,0 +1,141 @@
+---
+name: dev-conventions
+description: 育儿知识库项目开发规范。写代码、实现节点、新增接口或配置、评审代码时必须遵守。触发词：写代码、实现节点、新增接口、新增配置、评审代码、开发规范、编码规范。
+---
+
+# 育儿知识库 开发规范（v0.2 · 持续维护）
+
+> 维护规则：每完成一个模块验收，如产生新的约定，追加/修订对应条目，并在文末「变更记录」记一笔。本文件是项目唯一的开发规范来源；与 `docs/01-概要设计总纲.md` 冲突时以本文件为准并回头修订总纲。2026-12-28 审核结论（总纲 §10 D1–D8）已合入本版。
+
+## 1. 分层与依赖方向
+
+```text
+api/（接口层，FastAPI）
+  → processor/<x>_processor/（LangGraph 图与节点）
+    → utils/ · common/（工具、客户端、配置、日志、常量）
+```
+
+- 禁止反向依赖（utils 不得 import processor / api）。
+- 节点不直接 `new` 外部客户端，统一走 `utils/clients/`、`utils/lm/` 的封装函数。
+- 配置只从 `common/config/*_config.py` 读取，不在业务代码里 `os.getenv`。
+
+## 2. 命名规范
+
+| 对象 | 规则 | 例 |
+|---|---|---|
+| 文件 / 函数 / 变量 | snake_case | `node_document_split.py`、`get_llm_client()` |
+| 节点文件 | `node_<name>.py`，函数 `node_<name>` | `node_metadata_extract.py` → `def node_metadata_extract(state)` |
+| 步骤函数 | 独立函数 + `@step_log("<step>")` | `def validate_and_get_data(state)` |
+| 类 | CamelCase | `QueryGraphState`、`LLMConfig` |
+| 常量 | UPPER_SNAKE | `RERANK_MAX_TOPK`、`TASK_STATUS_PROCESSING` |
+| state 字段 | snake_case，与数据对象设计一致 | `rewritten_query`、`reranked_docs`、`doc_metadata` |
+| 枚举常量 | 放 `common/constants/enums.py`，UPPER_SNAKE 元组 | `AGE_GROUPS`、`PROBLEM_TYPES` |
+
+## 3. 节点编写模板（7 步 TODO）
+
+```python
+@node_log("node_xxx")
+def node_xxx(state: QueryGraphState):
+    # 1. 登记运行中任务
+    add_running_task(state["session_id"], sys._getframe().f_code.co_name, state.get("is_stream"))
+    # 2. 校验入参（缺失则 raise ValueError 并 logger.error）
+    # 3. 核心处理（复杂逻辑拆成 @step_log 小函数）
+    # 4. 写回 state
+    state["xxx"] = ...
+    # 5. 登记已完成任务
+    add_done_task(state["session_id"], sys._getframe().f_code.co_name, state.get("is_stream"))
+    return state
+```
+
+- 每个节点只做一件事；复杂逻辑必须拆成独立函数，不要写 200 行长函数。
+- 节点内不要吞异常；由接口层/图外层统一兜底并更新任务状态为 failed。
+
+## 4. 配置规范
+
+- 新增环境变量：`common/config/xxx_config.py`（dataclass + `os.getenv`）→ `.env` → `.env.example`，三处同步。
+- 禁止在代码里硬编码 API Key、URL、模型路径、集合名（可放配置或常量文件）。
+- `.env` 不进 git；`.env.example` 只留键名与示例值。
+- 运行期 LLM 固定用百炼 `qwen-flash`（复用 `.env` 现有 `OPENAI_BASE_URL` / `OPENAI_API_KEY` / `LLM_DEFAULT_MODEL`）；MCP 联网搜索由 `WEB_SEARCH_ENABLED` 开关控制，MVP 默认 `false`。
+
+## 5. 提示词规范
+
+- 放 `common/prompt/<name>.prompt`，占位符统一 `{var}`（`str.format` 风格）。
+- 通过 `load_prompt("name", var1=..., var2=...)` 加载，禁止在代码里拼长 prompt 字符串。
+- prompt 改动要同步该节点的验收用例，纳入 SPEC 的「验收用例」。
+- 固定话术（不改写、不交给 LLM）：`safety_fallback.prompt`（高风险）、`out_of_scope_fallback.prompt`（非育儿拒答），同样放 `common/prompt/`。
+
+## 6. State 规范
+
+- `processor/<x>_processor/state.py`：`TypedDict` 类 + 默认字典 + `create_<x>_default_state(**overrides)`（深拷贝后 update）。
+- 新增 state 字段必须同步：TypedDict 注解、默认值、`docs/02-数据对象设计.md`、SPEC 数据结构章节。
+- 节点返回 `state`（原地修改）；不要新建一个 dict 丢掉其他节点写入的字段。
+
+## 7. 日志与异常
+
+- 统一 `from common.logging.logger import logger, node_log, step_log`；禁止 print 调试。
+- 关键分支打 info/debug，异常打 `logger.error(..., exc_info=True)`。
+- 外部服务（Milvus / MinIO / Mongo / LLM / VL / MinerU）调用必须有超时与异常包装，重试放 client 层。
+- 单条失败不得阻塞整批（导入多文件、评估多问题要逐条 try/except 并记录）。
+
+## 8. 接口与 SSE
+
+- 请求/响应模型用 Pydantic `BaseModel` + `Field(...)`；必填用 `...`。
+- SSE 事件名固定：`ready`（`{}`）、`delta`（`{"delta": "..."}`）、`final`（`{"answer": ..., "status": "completed", "intent": ..., "sources": [...], "image_urls": [...]}`）、`error`（`{"error": "..."}`）。
+- 流式接口：`POST /query` 立即返回 `session_id`，后台跑图；客户端再 `GET /stream/{session_id}` 订阅。
+- 错误响应结构统一 `{"error": "..."}`；HTTP 状态码语义正确。
+
+## 9. 存储命名（已确认）
+
+| 存储 | 名称 | 说明 |
+|---|---|---|
+| Milvus 集合 | `parenting_chunks` | 切片 + 向量 + 标量元数据（配置键 `CHUNKS_COLLECTION`） |
+| Milvus 集合 | `parenting_docs` | 文档级元数据 + 文档向量（配置键 `DOCS_COLLECTION`） |
+| MongoDB 库 | `parenting_kb` | 会话历史集合 `chat_history` |
+| MinIO bucket | 取 `MINIO_BUCKET_NAME`（默认 `parenting-knowledge-files`） | 原始文件 / 图片；可复用旧 bucket |
+
+- 幂等写入：插入前按 `file_title == '{file_title}'` 删除旧数据（两个集合都要删）。
+- 查询过滤字符串必须经 `escape_milvus_string_utils` 转义。
+
+## 10. Git 提交规范
+
+- 小步提交：一个可验证变更一次 commit；每模块验收通过后提交。
+- 格式：`feat(import): 新增元数据抽取节点`、`fix(query): 修正过滤条件为空时的检索`、`docs: 补充 SPEC-M1`、`chore: 更新依赖`。
+
+## 11. 枚举与兜底规范（D6）
+
+- 枚举常量与归一化函数集中在 `common/constants/enums.py`，禁止在节点里散落写中文字符串列表。
+- 内容类型：育儿建议 / 专家文章 / 亲子案例 / 沟通话术 / 知识科普 / **其他**。
+- 年龄段：0-3岁 / 3-6岁 / 6-12岁 / 12+岁 / **通用** / **其他**。
+- 问题类型：情绪管理 / 行为引导 / 学习能力 / 社交能力 / 亲子沟通 / **通用** / **其他**。
+- 抽取结果必须过 `normalize_*`：缺失/非法值 → `其他`；明确跨范围内容 → `通用`。
+- 检索过滤时，具体值自动并入 `通用`（如 `age_group in ["3-6岁", "通用"]`）。
+
+## 12. 高风险安全兜底规范（D8）
+
+- 触发意图：`intent` ∈ `parenting_qa` / `out_of_scope` / `high_risk`；高风险细分 `risk_type` ∈ `self_harm` / `abuse` / `sexual_abuse` / `medical_emergency` / `other`。
+- 高风险或非育儿问题：`node_query_confirm` 直接写入固定话术 `answer`，条件边短路到 `node_answer_output`，**不走向量检索、不走向量搜索、不让 LLM 自由生成医疗诊断**。
+- 固定话术从 `common/prompt/safety_fallback.prompt` / `out_of_scope_fallback.prompt` 读取；禁止在代码里临时改写文案。
+- 仍然要：写 MongoDB 历史（`intent` 字段标记）、通过 SSE 正常推送 delta/final。
+- 固定话术必须包含"建议联系专业机构/就医，紧急情况拨打当地急救或报警电话"之类的安全提示。
+
+## 13. 任务状态与内容浏览（D4 / D7）
+
+- 导入任务状态仅放内存（`utils/task_utils.py`），重启丢失可接受；新增节点必须同步 `_NODE_NAME_TO_CN` 中文映射。
+- `content.html` 只读：只暴露查询接口（`GET /contents`、`GET /contents/{doc_id}`），不提供编辑/删除/重跑；不返回向量字段；不泄露 `.env`。
+
+## 14. 交付前自检清单
+
+- [ ] `python -m py_compile` 通过，import 无遗漏
+- [ ] 命名、拼写、类型注解正确
+- [ ] 边界：空列表、空字符串、None、空检索结果已处理
+- [ ] 无硬编码 Key/URL/路径；配置项三处同步
+- [ ] 日志齐全，异常有兜底且能定位
+- [ ] 状态字段读写与数据对象设计/SPEC 一致
+- [ ] 枚举值均过 `normalize_*`，过滤条件已并入「通用」
+- [ ] 高风险/非育儿路径不触发检索与 LLM 生成
+- [ ] 运行验收用例通过（至少 1 条正常 + 1 条异常 + 1 条高风险兜底）
+
+## 变更记录
+
+- 2026-12-28 v0.1 初稿（阶段 1 概要设计产出，待审核）
+- 2026-12-28 v0.2 审核通过：合入 D1–D8（LLM 百炼 qwen-flash、MCP 默认关闭、VLM 图片摘要启用、content.html 只读页、集合名 `parenting_chunks`/`parenting_docs`、枚举兜底、内存任务状态、高风险固定话术）；新增 §11 枚举兜底、§12 安全兜底、§13 任务状态与内容浏览；SSE final 增加 `intent`/`sources`；Mongo 集合统一 `chat_history`
