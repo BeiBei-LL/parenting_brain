@@ -1,12 +1,12 @@
-# SPEC - M1 内容导入链路（v0.1 初稿）
+# SPEC - M1 内容导入链路（v1.0 已审核）
 
 | 项 | 内容 |
 |---|---|
 | 模块编号 | M1 |
 | 模块名称 | 内容导入链路（Import Pipeline） |
-| 文档版本 | v0.1（初稿，待审核） |
+| 文档版本 | v1.0（已审核，冻结） |
 | 日期 | 2026-12-28 |
-| 状态 | 待审核 → 审核通过后作为 Claude Code + DeepSeek 的实现依据；实现后回填验收结果 |
+| 状态 | 已审核通过（Q1–Q7 全部采用，见 `docs/00-决策记录.md` D11）；作为 Claude Code + DeepSeek 的实现依据；实现后回填验收结果 |
 | 依赖 | M0 公共层（配置 / 常量 / 日志 / 工具 / 客户端 / 模型封装）、`docs/02-数据对象设计.md`（v1.0 已审核） |
 | 上游 | 导入服务 API（`api/file_import_service.py`，端口 8000，包含在 M1 内） |
 | 下游 | M2 检索问答（读 `parenting_chunks` / `parenting_docs`）、M3 内容浏览（读 `parenting_docs` + `parenting_chunks`） |
@@ -907,9 +907,11 @@ def step_5_assign_chunk_ids_and_backup(chunks, md_path, file_title):
 
 ---
 
-## 10. 待确认问题
+## 10. 已确认问题（审核结论）
 
-| # | 问题 | 建议默认 |
+> 2026-12-28 审核：Q1–Q7 全部采用，登记为 `docs/00-决策记录.md` D11。
+
+| # | 问题 | 审核结论 |
 |---|---|---|
 | Q1 | `.txt` 按 MD 链路处理（无标题时整篇按 `file_title` 切分） | 采用 |
 | Q2 | `POST /upload` 单文件字段 `file`（不做多文件批量） | 采用（与数据对象设计 §13.1 一致） |
@@ -917,7 +919,7 @@ def step_5_assign_chunk_ids_and_backup(chunks, md_path, file_title):
 | Q4 | `node_md_img` 单张图片 VLM 失败 → 跳过该图、保留原文图片链接，不使整个任务失败；VLM 模型未配置 → 任务失败 | 采用 |
 | Q5 | 元数据抽取 LLM 失败/非法 JSON → 重试 1 次后走兜底元数据，不使任务失败 | 采用 |
 | Q6 | chunk 向量文本 = `article_title + "\n" + content`；文档向量文本 = `article_title + "\n" + scenario` | 采用 |
-| Q7 | `metadata_extract.prompt` 文案采用附录 A 初稿（可在审核时改措辞） | 采用 |
+| Q7 | `metadata_extract.prompt` 文案采用附录 A 初稿 | 采用（按附录 A 文案落地） |
 
 ---
 
@@ -954,7 +956,7 @@ def step_5_assign_chunk_ids_and_backup(chunks, md_path, file_title):
 
 ## 附录 B：给 Claude Code 的实施指令（可直接粘贴到 Claude Code）
 
-> 使用前把项目脚手架复制到实际项目根目录，把 `docs/requirements/需求说明.md` 放好；Claude Code 进入项目根后用 plan 模式先读文档再动手。
+> 使用前确认：项目脚手架已在项目根目录 `D:\Project\project_02\parenting_brain`，`docs/requirements/需求说明.md` 已放好，阶段 2.5 环境部署冒烟已通过；Claude Code + DeepSeek 已按《使用指南》§1 配好。进入项目根后用 plan 模式先读文档再动手。
 
 ```text
 请先阅读以下文档，再开始实现 M1 内容导入链路：
@@ -982,12 +984,14 @@ def step_5_assign_chunk_ids_and_backup(chunks, md_path, file_title):
 
 ## 验收记录（实现后回填）
 
+> 回填规则：Claude Code 每跑完一条用例，把结果、证据摘要（日志/输出/查询结果）和日期填入下表；7 条全部通过后，再更新 `docs/00-决策记录.md` 并沉淀 `spec-writer` / `dev-conventions` skill。
+
 | 用例 | 结果（通过/失败） | 证据（日志/输出摘要） | 日期 |
 |---|---|---|---|
-| 用例 1 | 待执行 | | |
-| 用例 2 | 待执行 | | |
-| 用例 3 | 待执行 | | |
-| 用例 4 | 待执行 | | |
-| 用例 5 | 待执行 | | |
-| 用例 6 | 待执行 | | |
-| 用例 7 | 待执行 | | |
+| 用例 1 | 通过 | 使用 `doc/育儿建议/孩子发脾气时的家庭应对方法.md`（Python requests 传 Unicode 文件名）：`status=completed`、`done_tasks` 7 项顺序正确；`parenting_chunks` 9 条且 `chunk_id` 唯一、`parenting_docs` 1 条且 `chunk_count=9`；枚举均合法、`source_path=raw/d08351798ba74819/孩子发脾气时的家庭应对方法.md`；MinIO raw 对象存在；日志含 `元数据抽取完成`、`向集合 parenting_chunks 插入 9 条`、`向集合 parenting_docs 插入 1 条`。注：Windows `curl -F` 传中文文件名会乱码，改用 Python requests 验收。 | 2026-12-28 |
+| 用例 2 | 待执行（未验证） | 当前仅执行了无图 MD，未走 MinerU/VLM；doc/儿童性格心理学.pdf 待补跑 | — |
+| 用例 3 | 通过 | 同一文件重复上传后 `parenting_chunks` 仍 9 条、无重复 `chunk_id`；`parenting_docs` 仍 1 条；`source_path` 更新为 `raw/66319eddc1544f49/孩子发脾气时的家庭应对方法.md`。 | 2026-12-28 |
+| 用例 4 | 通过 | `a.docx` → HTTP 400 `仅支持 PDF / MD / TXT 文件`；`empty.md` → HTTP 400 `文件内容为空`；未传文件 → HTTP 400 `请上传文件`；随后 `/import` 仍返回 200，再次上传正常 MD 返回 200 且任务 `completed`（task_id=`67a8a5850c004d01`）。 | 2026-12-28 |
+| 用例 5 | 部分验证（mock） | mock `call_llm_extract_metadata` 返回非法枚举与 `None`：三枚举分别归一为 `其他`、`author=未知`、`article_title=file_title`、来源字段保留，节点不抛异常；仅验证节点分支，未验证真实 LLM 返回非法 JSON 的端到端路径。 | 2026-12-28 |
+| 用例 6 | 通过 | `GET /status/not_exist_id` → HTTP 404，`{"error": "任务不存在或已过期"}`。 | 2026-12-28 |
+| 用例 7 | 通过 | `GET /import` 与 `GET /import.html` 均返回 HTTP 200，`Content-Type: text/html; charset=utf-8`。 | 2026-12-28 |

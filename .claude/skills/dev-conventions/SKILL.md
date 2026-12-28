@@ -3,7 +3,7 @@ name: dev-conventions
 description: 育儿知识库项目开发规范。写代码、实现节点、新增接口或配置、评审代码时必须遵守。触发词：写代码、实现节点、新增接口、新增配置、评审代码、开发规范、编码规范。
 ---
 
-# 育儿知识库 开发规范（v0.2 · 持续维护）
+# 育儿知识库 开发规范（v0.3 · 持续维护）
 
 > 维护规则：每完成一个模块验收，如产生新的约定，追加/修订对应条目，并在文末「变更记录」记一笔。本文件是项目唯一的开发规范来源；与 `docs/01-概要设计总纲.md` 冲突时以本文件为准并回头修订总纲。2026-12-28 审核结论（总纲 §10 D1–D8）已合入本版。
 
@@ -56,11 +56,13 @@ def node_xxx(state: QueryGraphState):
 - 禁止在代码里硬编码 API Key、URL、模型路径、集合名（可放配置或常量文件）。
 - `.env` 不进 git；`.env.example` 只留键名与示例值。
 - 运行期 LLM 固定用百炼 `qwen-flash`（复用 `.env` 现有 `OPENAI_BASE_URL` / `OPENAI_API_KEY` / `LLM_DEFAULT_MODEL`）；MCP 联网搜索由 `WEB_SEARCH_ENABLED` 开关控制，MVP 默认 `false`。
+- `.env` 只在 `common/config/__init__.py` 统一加载一次：`load_dotenv(PROJECT_ROOT / ".env")`（`PROJECT_ROOT` 来自 `utils.path_util`，不依赖当前工作目录）；其余 `*_config.py` 不再各自调用 `load_dotenv()`。
 
 ## 5. 提示词规范
 
 - 放 `common/prompt/<name>.prompt`，占位符统一 `{var}`（`str.format` 风格）。
 - 通过 `load_prompt("name", var1=..., var2=...)` 加载，禁止在代码里拼长 prompt 字符串。
+- **字面大括号必须双写**：`load_prompt` 内部执行 `raw_prompt.format(**kwargs)`，prompt 里出现的 JSON 输出示例等字面 `{` `}` 要写成 `{{` `}}`（渲染后恢复单括号）；否则会 `KeyError`/`ValueError`。无占位符的固定话术加载时不传 kwargs。
 - prompt 改动要同步该节点的验收用例，纳入 SPEC 的「验收用例」。
 - 固定话术（不改写、不交给 LLM）：`safety_fallback.prompt`（高风险）、`out_of_scope_fallback.prompt`（非育儿拒答），同样放 `common/prompt/`。
 
@@ -134,8 +136,29 @@ def node_xxx(state: QueryGraphState):
 - [ ] 枚举值均过 `normalize_*`，过滤条件已并入「通用」
 - [ ] 高风险/非育儿路径不触发检索与 LLM 生成
 - [ ] 运行验收用例通过（至少 1 条正常 + 1 条异常 + 1 条高风险兜底）
+- [ ] 验收记录如实回填：未真实执行的用例写「待执行（未验证）」，mock 的写「部分验证（mock）」，不得把没跑的写成「通过」；依赖外部服务（MinerU/VLM）的用例单独标注
+- [ ] 新增的 `api/*.py` 入口已加 `sys.path` 头部；未在 `*_config.py` 里重复 `load_dotenv()`；`.prompt` 中字面大括号已双写
+
+## 15. 服务入口与启动（M1 沉淀）
+
+- `api/*.py` 作为脚本直接运行时，`sys.path[0]` 是 `api/` 目录，会报 `No module named 'common'`。入口文件顶部在业务 import 之前加：
+  ```python
+  import sys
+  from pathlib import Path
+
+  sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+  ```
+- 启动命令（项目根目录）：`uv run .venv/Scripts/python.exe api/file_import_service.py`（8000）；M2 `api/query_service.py`（8001）同样处理。
+- 任务状态等内存态在服务重启后丢失（D7 可接受），验收时重启服务后要重新上传/查询。
+
+## 16. BGE-M3 向量化（M1 沉淀）
+
+- 统一用 `FlagEmbedding.BGEM3FlagModel` 懒加载单例（包名小写 `flagembedding`，导入名 `FlagEmbedding`）；`pymilvus.model` 不在依赖里，禁止引用。
+- `generate_embeddings(texts)` 返回 `{"dense": [...], "sparse": [...]}`：`dense` 为 1024 维 list[float]（长度必须 1024，否则 `ValueError`）；`sparse` 的 key 统一转 `int`（`dict[int, float]`）并走 `normalize_sparse_vector`；空 sparse 只告警。
+- chunk 向量文本 = `article_title + "\n" + content`；doc 向量文本 = `article_title + "\n" + scenario`；分批大小 5。
 
 ## 变更记录
 
 - 2026-12-28 v0.1 初稿（阶段 1 概要设计产出，待审核）
 - 2026-12-28 v0.2 审核通过：合入 D1–D8（LLM 百炼 qwen-flash、MCP 默认关闭、VLM 图片摘要启用、content.html 只读页、集合名 `parenting_chunks`/`parenting_docs`、枚举兜底、内存任务状态、高风险固定话术）；新增 §11 枚举兜底、§12 安全兜底、§13 任务状态与内容浏览；SSE final 增加 `intent`/`sources`；Mongo 集合统一 `chat_history`
+- 2026-12-28 v0.3 M1 验收沉淀：§4 补“`.env` 只在 `common/config/__init__.py` 统一加载”；§5 补“prompt 字面大括号双写”；新增 §15 服务入口 `sys.path`、§16 BGE-M3 向量化（FlagEmbedding 适配、1024 维校验、sparse key 转 int）；§14 自检清单补“验收记录不得虚报/入口/配置加载/prompt 大括号”三条（对应 D12–D16）

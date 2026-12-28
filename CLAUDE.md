@@ -5,22 +5,24 @@
 
 ## 设计文档地图
 - 需求：`docs/requirements/需求说明.md`
-- 决策记录：`docs/00-决策记录.md`（D1–D8 已确认）
+- 环境部署：`docs/00-环境部署手册.md`（阶段 2.5：uv/依赖/中间件/模型/`.env`/冒烟验收）
+- 决策记录：`docs/00-决策记录.md`（D1–D16 已确认）
 - 概要设计总纲：`docs/01-概要设计总纲.md`（v1.0 已审核）
 - 数据对象设计：`docs/02-数据对象设计.md`（v1.0 已审核）
-- 模块 SPEC：`docs/03-SPEC-M1-内容导入链路.md`（v0.1 待审核；审核后按它写代码）
+- 模块 SPEC：`docs/03-SPEC-M1-内容导入链路.md`（v1.0 已审核、**M1 已实现**：用例 1/3/4/6/7 通过，用例 5 部分 mock 验证，用例 2 带图 PDF + MinerU/VLM 待补跑）；下一份 `docs/03-SPEC-M2-*.md`
 - 参照项目（只读）：`D:\Project\project_01\shopkeeper_brain`
 
 ## 强制工作流（必须遵守）
 1. 先「聊 + 学」：先讲解/反问澄清，再进入 Plan 模式出计划；**我批准计划后才能写文件**。
-2. 每次只做一个模块：先 SPEC（用 `spec-writer` skill）→ 我审核 → 写代码 → 运行验收 → 小步提交。
-3. 写代码前先读 `.claude/skills/dev-conventions/SKILL.md`；写 SPEC 前先读 `.claude/skills/spec-writer/SKILL.md`。
-4. 不要擅自改动我已审核过的文档和规范；需要改动先说明原因并等我确认。
-5. 每完成一个模块：如有新约定，更新 `dev-conventions` skill 并在变更记录里记一笔。
+2. **写第一行业务代码前，先按 `docs/00-环境部署手册.md` 完成阶段 2.5 环境部署与 §8 冒烟验收**；缺依赖用 `uv add`，并同步 `pyproject.toml`、手册 §1 表、`dev-conventions` 变更记录。
+3. 每次只做一个模块：先 SPEC（用 `spec-writer` skill）→ 我审核 → 写代码 → 运行验收 → 小步提交。
+4. 写代码前先读 `.claude/skills/dev-conventions/SKILL.md`；写 SPEC 前先读 `.claude/skills/spec-writer/SKILL.md`。
+5. 不要擅自改动我已审核过的文档和规范；需要改动先说明原因并等我确认。
+6. 每完成一个模块：如有新约定，更新 `dev-conventions` skill 并在变更记录里记一笔；SPEC 末尾「验收记录」按实际执行结果回填——未真实执行的只能写「待执行（未验证）」，mock 的写「部分验证（mock）」，不得写「通过」。
 
 ## 常用命令（Windows，项目根目录）
 ```bash
-# 导入服务 :8000
+# 导入服务 :8000（入口文件顶部已含 sys.path 头部；也可用 -m api.file_import_service）
 uv run .venv/Scripts/python.exe api/file_import_service.py
 # 检索服务 :8001
 uv run .venv/Scripts/python.exe api/query_service.py
@@ -36,7 +38,11 @@ uv run .venv/Scripts/python.exe api/test.py
 - 枚举：`common/constants/enums.py`；非法/缺失 → `其他`，跨范围 → `通用`；过滤具体值自动并入 `通用`
 - 高风险（自伤/虐待/性侵/急症）与非育儿 → 固定话术短路，不检索、不让 LLM 生成；话术在 `common/prompt/safety_fallback.prompt` / `out_of_scope_fallback.prompt`
 - 导入任务状态仅内存（重启丢失可接受，D7）
-- 配置全走 `common/config/*_config.py` + `.env`，禁止硬编码
+- 配置全走 `common/config/*_config.py` + `.env`，禁止硬编码；`.env` 只在 `common/config/__init__.py` 统一 `load_dotenv(PROJECT_ROOT / ".env")`，其他 config 不重复调用
+- `api/*.py` 入口顶部（业务 import 前）加 `sys.path.insert(0, str(Path(__file__).resolve().parents[1]))`，保证直接 `python api/xxx.py` 可运行
+- BGE-M3 向量化用 `FlagEmbedding.BGEM3FlagModel`（返回 `{"dense":[...],"sparse":[...]}`，dense 1024 维校验，sparse key 转 int）；不用 `pymilvus.model`
+- 提示词 `common/prompt/*.prompt` 中字面 JSON 示例的大括号要双写 `{{ }}`（`load_prompt` 用 `str.format`）
+- 依赖由 `uv` 管理（`pyproject.toml` + `uv.lock`，清华源）；运行环境与冒烟见 `docs/00-环境部署手册.md`；环境统一在阶段 2.5 完成，之后每模块增量 `uv add`
 - 节点：`@node_log` + 7 步 TODO；子步骤 `@step_log`
 - 提示词：`common/prompt/*.prompt` + `load_prompt()`
 - 目录：`api/ common/ processor/ utils/ page/ doc/ docs/ .claude/`

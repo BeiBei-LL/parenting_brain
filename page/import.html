@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>育儿知识库 · 内容导入</title>
+  <style>
+    :root { --bg: #f5f7fb; --card: #fff; --line: #e3e8f0; --text: #1f2937; --muted: #6b7280; --primary: #2563eb; --ok: #16a34a; --err: #dc2626; --warn: #d97706; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: "Microsoft YaHei", system-ui, -apple-system, sans-serif; }
+    .wrap { max-width: 860px; margin: 40px auto; padding: 0 20px; }
+    h1 { font-size: 24px; margin: 0 0 6px; }
+    .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px; margin-bottom: 18px; box-shadow: 0 2px 10px rgba(15, 23, 42, .04); }
+    .upload-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    input[type="file"] { flex: 1; min-width: 220px; padding: 10px; border: 1px dashed #b9c3d3; border-radius: 8px; background: #fbfcfe; }
+    button { border: 0; border-radius: 8px; background: var(--primary); color: #fff; padding: 10px 22px; font-size: 15px; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .hint { color: var(--muted); font-size: 13px; margin-top: 10px; }
+    .msg { margin-top: 14px; font-size: 14px; min-height: 20px; }
+    .msg.error { color: var(--err); }
+    .meta-grid { display: grid; grid-template-columns: 110px 1fr; gap: 10px 14px; font-size: 14px; }
+    .meta-label { color: var(--muted); }
+    .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge.processing { color: var(--warn); background: #fff7ed; }
+    .badge.completed { color: var(--ok); background: #f0fdf4; }
+    .badge.failed { color: var(--err); background: #fef2f2; }
+    .section-title { font-size: 15px; font-weight: 600; margin: 18px 0 10px; }
+    .task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+    .task-list li { border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 13px; background: #f9fafb; }
+    .task-list.done li { border-color: #bbf7d0; background: #f0fdf4; color: #166534; }
+    .task-list.running li { border-color: #fed7aa; background: #fff7ed; color: #9a3412; }
+    .empty { color: var(--muted); font-size: 13px; }
+    .error-box { margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: var(--err); font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>育儿知识库 · 内容导入</h1>
+    <p class="sub">上传 PDF / Markdown / TXT 文件，系统将自动完成解析、切分、元数据抽取、向量化与入库。</p>
+
+    <div class="card">
+      <div class="upload-row">
+        <input id="fileInput" type="file" accept=".pdf,.md,.txt">
+        <button id="uploadBtn" type="button">开始导入</button>
+      </div>
+      <div class="hint">仅支持单个 PDF / MD / TXT 文件，大小不超过 50MB。</div>
+      <div id="message" class="msg"></div>
+    </div>
+
+    <div id="taskCard" class="card" style="display:none;">
+      <div class="meta-grid">
+        <div class="meta-label">文件名</div><div id="taskFilename"></div>
+        <div class="meta-label">任务 ID</div><div id="taskId"></div>
+        <div class="meta-label">状态</div><div><span id="taskStatus" class="badge"></span></div>
+        <div class="meta-label">创建时间</div><div id="taskCreated"></div>
+        <div class="meta-label">更新时间</div><div id="taskUpdated"></div>
+      </div>
+
+      <div class="section-title">运行中节点</div>
+      <ul id="runningList" class="task-list running"></ul>
+      <div id="runningEmpty" class="empty">暂无运行中的节点</div>
+
+      <div class="section-title">已完成节点</div>
+      <ul id="doneList" class="task-list done"></ul>
+      <div id="doneEmpty" class="empty">暂无已完成节点</div>
+
+      <div id="errorBox" class="error-box" style="display:none;"></div>
+    </div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('fileInput');
+    const uploadBtn = document.getElementById('uploadBtn');
+    const messageEl = document.getElementById('message');
+    const taskCard = document.getElementById('taskCard');
+    const taskFilename = document.getElementById('taskFilename');
+    const taskIdEl = document.getElementById('taskId');
+    const taskStatus = document.getElementById('taskStatus');
+    const taskCreated = document.getElementById('taskCreated');
+    const taskUpdated = document.getElementById('taskUpdated');
+    const runningList = document.getElementById('runningList');
+    const doneList = document.getElementById('doneList');
+    const runningEmpty = document.getElementById('runningEmpty');
+    const doneEmpty = document.getElementById('doneEmpty');
+    const errorBox = document.getElementById('errorBox');
+
+    const STATUS_TEXT = {
+      pending: '等待中',
+      processing: '处理中',
+      completed: '已完成',
+      failed: '失败'
+    };
+    let pollTimer = null;
+    let currentTaskId = null;
+
+    function setMessage(text, isError) {
+      messageEl.textContent = text || '';
+      messageEl.className = isError ? 'msg error' : 'msg';
+    }
+
+    function formatTime(ts) {
+      if (!ts) return '-';
+      const date = new Date(ts * 1000);
+      if (Number.isNaN(date.getTime())) return '-';
+      return date.toLocaleString('zh-CN', { hour12: false });
+    }
+
+    function renderList(listEl, emptyEl, items) {
+      listEl.innerHTML = '';
+      (items || []).forEach(item => {
+        const li = document.createElement('li');
+        li.textContent = item;
+        listEl.appendChild(li);
+      });
+      emptyEl.style.display = (items && items.length) ? 'none' : 'block';
+    }
+
+    function renderStatus(data) {
+      taskCard.style.display = 'block';
+      taskFilename.textContent = data.filename || '-';
+      taskIdEl.textContent = data.task_id || '-';
+      taskStatus.textContent = STATUS_TEXT[data.status] || data.status || '-';
+      taskStatus.className = 'badge ' + (data.status || '');
+      taskCreated.textContent = formatTime(data.created_at);
+      taskUpdated.textContent = formatTime(data.updated_at);
+      renderList(runningList, runningEmpty, data.running_tasks || []);
+      renderList(doneList, doneEmpty, data.done_tasks || []);
+
+      if (data.error) {
+        errorBox.textContent = data.error;
+        errorBox.style.display = 'block';
+      } else {
+        errorBox.style.display = 'none';
+      }
+    }
+
+    async function parseJsonSafe(response) {
+      try { return await response.json(); } catch (e) { return {}; }
+    }
+
+    async function pollStatus(taskId) {
+      if (currentTaskId !== taskId) return;
+      try {
+        const response = await fetch('/status/' + encodeURIComponent(taskId), { cache: 'no-store' });
+        const data = await parseJsonSafe(response);
+        if (!response.ok) {
+          setMessage(data.error || '查询任务状态失败', true);
+          uploadBtn.disabled = false;
+          return;
+        }
+        renderStatus(data);
+        if (data.status === 'completed' || data.status === 'failed') {
+          uploadBtn.disabled = false;
+          if (data.status === 'completed') {
+            setMessage('导入完成。', false);
+          } else {
+            setMessage('导入失败，请查看错误信息。', true);
+          }
+          return;
+        }
+        pollTimer = setTimeout(() => pollStatus(taskId), 1500);
+      } catch (err) {
+        setMessage('查询任务状态异常，请稍后重试。', true);
+        uploadBtn.disabled = false;
+      }
+    }
+
+    async function uploadFile() {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) {
+        setMessage('请选择要上传的文件。', true);
+        return;
+      }
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      currentTaskId = null;
+      uploadBtn.disabled = true;
+      setMessage('正在上传并创建任务...', false);
+      errorBox.style.display = 'none';
+
+      const formData = new FormData();
+      formData.append('file', file);
+      try {
+        const response = await fetch('/upload', { method: 'POST', body: formData });
+        const data = await parseJsonSafe(response);
+        if (!response.ok) {
+          setMessage(data.error || '上传失败', true);
+          uploadBtn.disabled = false;
+          return;
+        }
+        currentTaskId = data.task_id;
+        taskCard.style.display = 'block';
+        taskFilename.textContent = data.filename || file.name;
+        taskIdEl.textContent = data.task_id || '-';
+        taskStatus.textContent = STATUS_TEXT[data.status] || data.status || '-';
+        taskStatus.className = 'badge ' + (data.status || '');
+        renderList(runningList, runningEmpty, []);
+        renderList(doneList, doneEmpty, []);
+        setMessage('任务已创建，正在导入...', false);
+        pollStatus(data.task_id);
+      } catch (err) {
+        setMessage('上传请求失败，请检查服务是否启动。', true);
+        uploadBtn.disabled = false;
+      }
+    }
+
+    uploadBtn.addEventListener('click', uploadFile);
+  </script>
+</body>
+</html>
