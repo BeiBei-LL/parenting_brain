@@ -22,6 +22,7 @@ dependencies = [
     "numpy>=2.4.3",
     "grandalf>=0.8",
     "pymongo>=4.20.3",
+    "pypdf>=7.4.2",
 ]
 
 # 全局镜像源（与旧项目一致）

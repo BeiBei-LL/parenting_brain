@@ -809,13 +809,13 @@ FUNCTION node_pdf_to_md(state):
 
 | 用例 | 结果（通过/失败/待执行/部分验证） | 证据（日志/输出摘要） | 日期 |
 |---|---|---|---|
-| 用例 1 | 待执行（未验证） | — | — |
-| 用例 2 | 待执行（未验证） | — | — |
-| 用例 3 | 待执行（未验证） | — | — |
-| 用例 4 | 待执行（未验证） | — | — |
-| 用例 5 | 待执行（未验证） | — | — |
-| 用例 6 | 待执行（未验证） | — | — |
-| 用例 7 | 待执行（未验证） | — | — |
-| 用例 8 | 待执行（未验证） | — | — |
-| 用例 9 | 待执行（未验证） | — | — |
-| 用例 10 | 待执行（未验证） | — | — |
+| 用例 1 | 通过 | 8 组 `plan_pdf_parts` 结果与期望完全一致（含 300 页书签 `[(1,194),(195,300)]`、260 页 3 片），全量不变量通过；`total=0` / `max_pages=0` 均抛 `ValueError`。 | 2026-12-29 |
+| 用例 2 | 通过 | `normalize_split_limits` 5 组输出为 `(200,2000)/(200,5000)/(4,2000)/(200,2000)/(200,2000)`；300 页整书页数=300、顶层书签=`[2,3,5,11,13,18,195]`；节选页数=6、`plan_pdf_parts(6, [], 4)=[(1,4),(5,6)]`。 | 2026-12-29 |
+| 用例 3 | 通过 | 临时目录合并：摘要 `part_count=2、renamed_count=1、dedup_count=1、image_count=4、total_chars=71`；目标 images 为 `x.jpg/y.jpg/z.jpg/p02_x.jpg`；合并 MD 中 part_02 的 x 引用改为 `images/p02_x.jpg`、y 不变；无图片不创建 images；缺 MD 抛 `RuntimeError`。 | 2026-12-29 |
+| 用例 4 | 部分验证（mock） | monkeypatch 上传/下载：首次失败第 2 次成功（upload 调用 2 次、download 1 次）；第 2/2 片两次失败抛 `RuntimeError("第 2/2 片 PDF 解析失败：MinerU 第二片异常")`；`node_pdf_to_md` 整体上抛、state 未写 `md_path`、`merge_parts_step` 未调用。 | 2026-12-29 |
+| 用例 5 | 通过 | 任务 `be71b5c67cb14595`（`MINERU_MAX_PAGES_PER_PART=4`，总耗时 54.5s）：`completed`，done_tasks 含 8 项；日志计划 `总页数=6，单片上限=4，片数=2，计划=[(1,4),(5,6)]`、切点 `hard/end`；两片解析 15.0s/13.6s；合并 `片数=2，字符数=2523，图片数=2，重名改写=0，去重=0`；`parts/part_01.pdf`、`part_02.pdf` 及两片 MD 存在；Milvus 6 条 `#0000`–`#0005`、标题序列与基线逐项一致、docs `chunk_count=6`；MinIO 2 张图，`_new.md` 2 处链接为 MinIO 摘要图 URL。 | 2026-12-29 |
+| 用例 6 | 通过 | 任务 `48c2d74f560b4757`，默认阈值，总耗时约 610.6s，`completed`；计划 `总页数=300，单片上限=200，片数=2，计划=[(1,194),(195,300)]`、切点 `outline/end`；两片解析 65.8s/32.7s；拆片 194/106 页；合并 `字符数=122332，图片数=20，重名改写=0，去重=0`；Milvus 289 条 `#0000`–`#0288` 连续无重复、docs `chunk_count=289`；MinIO raw 与 20 张图片齐全。 | 2026-12-29 |
+| 用例 7 | 通过 | 默认阈值上传节选（任务 `4c3b9bf1fcd04556`，40.5s）：日志 `PDF 共 6 页 ≤ 单片上限 200，无需切分`，无 `parts/` 目录，`_new.md` 存在，Milvus 6 条/`docs` 不变，MinIO 2 张图；普通 MD `3f94207962bd4d91` 上传 6.1s 后 `completed`；`git diff --name-only` 确认受保护文件无改动。 | 2026-12-29 |
+| 用例 8 | 通过 | `normalize_split_limits(999,2000)==(200,2000)`、`(1,1)==(1,1)`；子进程 `PDF_MAX_TOTAL_PAGES=100` 调 `step_2_plan_split(300 页)` 抛含 `PDF 页数 300 超过上限 100` 的 `ValueError`；子进程验证 `MINERU_MAX_PAGES_PER_PART=abc/0/999` 归一化均为 200、`PDF_MAX_TOTAL_PAGES=abc/0` 归一化均为 2000。 | 2026-12-29 |
+| 用例 9 | 通过 | `pyproject.toml` 含 `pypdf>=7.4.2`、`uv.lock` 已含 pypdf；`.env.example` 含两个变量及注释；三个 `.py` `py_compile` 通过、无 `print(`；`node_pdf_to_md` 保留 `@node_log` + 7 步 TODO，新增子步骤均有 `@step_log`；节点无分页阈值硬编码（仅 HTTP 状态码 200）；改动范围仅为约定文件与本 SPEC。 | 2026-12-29 |
+| 用例 10 | 通过 | `GET /contents?keyword=儿童性格心理学` → 200、total=2 且含 `doc_id=儿童性格心理学`；详情 → 200、`doc.chunk_count=289 == len(chunks)=289`，按 `(part, chunk_id)` 升序，chunk_id 集合完整覆盖 `#0000`–`#0288` 无缺失，响应不含 `dense_vector/sparse_vector/file_title`；`POST /query("蓝色性格的孩子有什么特点？", is_stream=false)` → 200、`intent=parenting_qa`、答案 771 字、sources=5 且命中 `儿童性格心理学`；`GET /health` → 200。 | 2026-12-29 |

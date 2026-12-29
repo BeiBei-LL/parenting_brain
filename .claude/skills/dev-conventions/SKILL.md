@@ -3,7 +3,7 @@ name: dev-conventions
 description: 育儿知识库项目开发规范。写代码、实现节点、新增接口或配置、评审代码时必须遵守。触发词：写代码、实现节点、新增接口、新增配置、评审代码、开发规范、编码规范。
 ---
 
-# 育儿知识库 开发规范（v0.6 · 持续维护）
+# 育儿知识库 开发规范（v0.7 · 持续维护）
 
 > 维护规则：每完成一个模块验收，如产生新的约定，追加/修订对应条目，并在文末「变更记录」记一笔。本文件是项目唯一的开发规范来源；与 `docs/01-概要设计总纲.md` 冲突时以本文件为准并回头修订总纲。2026-12-28 审核结论（总纲 §10 D1–D8）已合入本版。
 
@@ -145,6 +145,7 @@ def node_xxx(state: QueryGraphState):
 - [ ] 固定兜底话术（`safety_fallback` / `out_of_scope_fallback` / `no_result_fallback`）期间不调用 LLM、不走向量检索，仍写历史并推 SSE（M2）
 - [ ] Milvus 标量过滤的字符串值（`doc_id` / `file_title` / 筛选值）已过 `escape_milvus_string`；接口响应与页面不返回向量字段、`file_title`、`.env` 键名（M3）
 - [ ] 只读内容浏览接口参数（`page`/`page_size`）越界自动纠正不报 422；筛选非法枚举返回 200 空结果（M3，D19）
+- [ ] 大 PDF 切分的页数阈值/总页数阈值统一走 `mineru_config` + `normalize_split_limits`（代码钳制 ≤200），节点内不硬编码 200/2000；合并后 `{stem}.md` 与 `{stem}/images/` 位置与单次解析一致，下游节点不感知 `parts/`（M1A，D22）
 
 ## 15. 服务入口与启动（M1 沉淀）
 
@@ -190,6 +191,18 @@ def node_xxx(state: QueryGraphState):
 - 已知展示小瑕疵：节点抛异常失败时该节点会残留在 `running_tasks`（如 `["PDF转Markdown"]`），`status=failed` 为准；不影响数据，不单独为此改导入框架。
 - 运行产物 `output/`、日志 `logs/`、测试上传 PDF 不提交；节选 PDF 如需保留请放 `doc/` 并在验收记录注明来源页范围。
 
+## 20. 大 PDF 切分导入（M1A 沉淀）
+
+- 触发：`node_pdf_to_md` 的 `step_2_plan_split` 读总页数与顶层书签；总页数 `<= MINERU_MAX_PAGES_PER_PART`（默认 200，代码钳制 `<=200`）时 `len(parts)==1`，走原单次解析路径（日志「PDF 共 X 页 ≤ 单片上限 200，无需切分」，无 `parts/`）；`> 上限` 时切分；总页数 `> PDF_MAX_TOTAL_PAGES`（默认 2000）直接抛 `ValueError("PDF 页数 X 超过上限 Y，请手动拆分后再上传")`。
+- 切分计划（`utils/pdf_split_utils.py::plan_pdf_parts`，纯函数）：仅在顶层书签起始页里找切点，在 `(start, start+max_pages-1]` 内取最靠后的书签页作为下一片起点，没有则硬切；保证每片 `1~上限` 页、全覆盖不重叠。`doc/儿童性格心理学.pdf` 实测 300 页顶层书签 `[2,3,5,11,13,18,195]` → `[(1,194),(195,300)]`。
+- 逐片解析（`parse_parts_step`）：拆片 `parts/part_NN.pdf`、各自解压到 `parts/part_NN/`；单片上传/轮询/下载/解压异常重试 1 次（间隔 2s），仍失败抛 `RuntimeError("第 i/n 片 PDF 解析失败：…")`；轮询超时按片放宽 `min(max(600, 页数*10), 3600)`（`step_2_upload_and_poll` 的 `timeout_seconds`）。
+- 合并（`merge_part_outputs`）：各片 md `strip()` 后 `\n\n` 顺序拼接为 `{local_dir}/{stem}/{stem}.md`；图片合入 `{stem}/images/`，同名同内容 sha256 去重，同名不同内容改名 `p{NN}_原名` 并**只改写该片** md 中对应图片引用；`images/` 目录不存在时不创建；合并前会清理旧的 `{stem}.md` / `{stem}_new.md` / `images/`。
+- 下游无感知：合并发生在 `node_pdf_to_md` 内，`md_path` 仍写 `state`，`node_md_img` 仍扫描 `{stem}/images/`，最终 1 篇文档、1 套连续 `chunk_id`、1 份元数据；`parts/` 只留作排查，下游不读取。
+- 失败原子性：合并在入库前完成，任一分片失败任务即 `failed`，不写 `md_path`、不产生半截数据。
+- 依赖与配置：`pypdf`（`uv add pypdf`，已入 `pyproject.toml`/`uv.lock`）；`.env.example` 追加 `MINERU_MAX_PAGES_PER_PART=200`、`PDF_MAX_TOTAL_PAGES=2000`；`.env` 无需改（默认值生效）。配置解析 `common/config/mineru_config.py::_env_int`（缺失/空/非整数回退默认）。
+- 验收证据点：日志含 `PDF 切分计划：总页数=…，单片上限=…，片数=…，计划=…`、`第 i/n 片：页 a-b，切点来源=outline/hard/end`、`第 i/n 片解析完成：页 a-b，耗时 …s`、`分片结果合并完成：片数=…，字符数=…，图片数=…，重名改写=…，去重=…`；`parts/` 下有 `part_01.pdf`、`part_02.pdf` 与对应解压目录；Milvus 切片数 = `docs.chunk_count` 且 `chunk_id` 从 `#0000` 连续到末尾；MinIO `images/{stem}/` 图片数与合并摘要一致、`raw/{task_id}/原PDF` 存在。整本 300 页约 610s（MinerU 两片 65.8s/32.7s + 拆片/合并/下游）。
+- 单测要点：`plan_pdf_parts` 不变量（起点 1、终点 total、相邻连续、每片 `1~max`）、`normalize_split_limits` 钳制、`merge_part_outputs` 去重/改名/缺 md 抛 `RuntimeError`、`step_2_plan_split` 超总页数抛 `ValueError`；mock 用例（重试/失败不合并）如实写「部分验证（mock）」。
+
 ## 变更记录
 
 - 2026-12-28 v0.1 初稿（阶段 1 概要设计产出，待审核）
@@ -198,3 +211,4 @@ def node_xxx(state: QueryGraphState):
 - 2026-12-28 v0.4 M2 验收沉淀：§5/§12 补第三个固定话术 `no_result_fallback.prompt`（检索全空不调 LLM）；§6 补“LangGraph 并行分支节点只返回本路字段部分 dict，不返回完整 state”；§8 补 `progress` 兼容事件与兜底话术一次性推 delta；§14 自检清单补并行返回与固定话术两条；新增 §17 检索问答链路（检索图、query_service 8001、FlagReranker `devices` 与降级覆盖范围、Mongo 历史常量、chat.html 防 XSS）（D17）
 - 2026-12-29 v0.5 M3 验收沉淀：§14 自检清单补 `escape_milvus_string` / 不泄露向量字段 / 参数越界纠正与非法枚举空结果两条（D19）；新增 §18 内容浏览链路（字段白名单常量、三个只读 Milvus 函数、7 个纯函数与 3 路由、`content_constants` 不新增依赖、`content.html` 交互与防 XSS、单文档时换页用例如实标注）（D20）
 - 2026-12-29 v0.6 M1 用例 2 补验沉淀：新增 §19 带图 PDF 导入与 MinerU 上限（200 页限制与节选法、`node_md_img` 全链路证据点、失败任务 running_tasks 残留为已知展示小瑕疵、运行产物不提交）（D21）
+- 2026-12-29 v0.7 M1A 验收沉淀：§14 自检补“切分阈值走 config/钳制、合并后下游不感知 parts/”一条；新增 §20 大 PDF 切分导入（触发与上限、顶层书签切点算法、逐片解析与重试/超时、合并与图片去重改名、失败原子性、pypdf 与两个环境变量、验收证据点与单测要点）（D22/D23）
