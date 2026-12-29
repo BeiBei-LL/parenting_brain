@@ -1,6 +1,12 @@
 from pymilvus import AnnSearchRequest, MilvusClient, WeightedRanker
 
 from common.config.milvus_config import milvus_config
+from common.constants.content_constants import (
+    DOC_CHUNK_OUTPUT_FIELDS,
+    DOC_DETAIL_OUTPUT_FIELDS,
+    DOC_LIST_OUTPUT_FIELDS,
+    DOC_QUERY_LIMIT,
+)
 from common.constants.enums import (
     AGE_GROUPS,
     CONTENT_TYPES,
@@ -133,3 +139,56 @@ def build_filter_expr(filters) -> str | None:
             )
 
     return " and ".join(parts) if parts else None
+
+
+def list_doc_metadata() -> list[dict]:
+    try:
+        client = get_milvus_client()
+        rows = client.query(
+            collection_name=milvus_config.docs_collection,
+            filter='doc_id != ""',
+            output_fields=list(DOC_LIST_OUTPUT_FIELDS),
+            limit=DOC_QUERY_LIMIT,
+        )
+        return list(rows or [])
+    except Exception as exc:
+        logger.opt(exception=True).error(f"查询文档元数据失败：{exc}")
+        raise RuntimeError(f"查询文档元数据失败：{exc}") from exc
+
+
+def get_doc_metadata(doc_id: str) -> dict | None:
+    cleaned = str(doc_id or "").strip()
+    if not cleaned:
+        return None
+    try:
+        client = get_milvus_client()
+        escaped = escape_milvus_string(cleaned)
+        rows = client.query(
+            collection_name=milvus_config.docs_collection,
+            filter=f'doc_id == "{escaped}"',
+            output_fields=list(DOC_DETAIL_OUTPUT_FIELDS),
+            limit=1,
+        )
+        return rows[0] if rows else None
+    except Exception as exc:
+        logger.opt(exception=True).error(f"查询文档元数据失败：doc_id={doc_id}，{exc}")
+        raise RuntimeError(f"查询文档元数据失败：{exc}") from exc
+
+
+def list_doc_chunks(doc_id: str) -> list[dict]:
+    cleaned = str(doc_id or "").strip()
+    if not cleaned:
+        return []
+    try:
+        client = get_milvus_client()
+        escaped = escape_milvus_string(cleaned)
+        rows = client.query(
+            collection_name=milvus_config.chunks_collection,
+            filter=f'file_title == "{escaped}"',
+            output_fields=list(DOC_CHUNK_OUTPUT_FIELDS),
+            limit=DOC_QUERY_LIMIT,
+        )
+        return list(rows or [])
+    except Exception as exc:
+        logger.opt(exception=True).error(f"查询文档切片失败：doc_id={doc_id}，{exc}")
+        raise RuntimeError(f"查询文档切片失败：{exc}") from exc

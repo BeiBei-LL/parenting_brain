@@ -3,7 +3,7 @@ name: dev-conventions
 description: 育儿知识库项目开发规范。写代码、实现节点、新增接口或配置、评审代码时必须遵守。触发词：写代码、实现节点、新增接口、新增配置、评审代码、开发规范、编码规范。
 ---
 
-# 育儿知识库 开发规范（v0.4 · 持续维护）
+# 育儿知识库 开发规范（v0.5 · 持续维护）
 
 > 维护规则：每完成一个模块验收，如产生新的约定，追加/修订对应条目，并在文末「变更记录」记一笔。本文件是项目唯一的开发规范来源；与 `docs/01-概要设计总纲.md` 冲突时以本文件为准并回头修订总纲。2026-12-28 审核结论（总纲 §10 D1–D8）已合入本版。
 
@@ -143,6 +143,8 @@ def node_xxx(state: QueryGraphState):
 - [ ] 新增的 `api/*.py` 入口已加 `sys.path` 头部；未在 `*_config.py` 里重复 `load_dotenv()`；`.prompt` 中字面大括号已双写
 - [ ] LangGraph 并行分支节点只返回本路字段的部分 dict，未返回完整 `state`（M2）
 - [ ] 固定兜底话术（`safety_fallback` / `out_of_scope_fallback` / `no_result_fallback`）期间不调用 LLM、不走向量检索，仍写历史并推 SSE（M2）
+- [ ] Milvus 标量过滤的字符串值（`doc_id` / `file_title` / 筛选值）已过 `escape_milvus_string`；接口响应与页面不返回向量字段、`file_title`、`.env` 键名（M3）
+- [ ] 只读内容浏览接口参数（`page`/`page_size`）越界自动纠正不报 422；筛选非法枚举返回 200 空结果（M3，D19）
 
 ## 15. 服务入口与启动（M1 沉淀）
 
@@ -171,9 +173,19 @@ def node_xxx(state: QueryGraphState):
 - `chat.html` 原生 HTML/CSS/JS：会话 ID 存 `localStorage`，`EventSource` 监听 `ready/progress/delta/final/error`；所有文本用 `textContent` 写入防 XSS；答案用 `white-space: pre-wrap`，不做 Markdown 富文本渲染（D17/Q8）。
 - 固定话术三件套：`safety_fallback` / `out_of_scope_fallback` / `no_result_fallback`，加载时不传 kwargs；空检索不调 LLM（D17/Q6/Q7）。
 
+## 18. 内容浏览链路（M3 沉淀）
+
+- 只读，不提供编辑/删除/重跑/上传（D4）。字段白名单集中在 `common/constants/content_constants.py`：列表 10 字段（`DOC_LIST_OUTPUT_FIELDS`）、详情 11 字段（列表 + `source_url`）、切片 5 字段（`chunk_id`/`title`/`parent_title`/`part`/`content`）；`DOC_QUERY_LIMIT=16384`、`DEFAULT_PAGE_SIZE=20`、`MAX_PAGE_SIZE=100`；任何接口都不返回 `dense_vector`/`sparse_vector`/`file_title`。
+- `utils/clients/milvus_utils.py` 新增只读查询：`list_doc_metadata()`（`filter='doc_id != ""'`）、`get_doc_metadata(doc_id)`（`limit=1`）、`list_doc_chunks(doc_id)`（按 `file_title == "..."`）；所有过滤字符串经 `escape_milvus_string`；异常记 `logger.opt(exception=True).error` 后抛 `RuntimeError`，由路由转 500。
+- `api/query_service.py`：纯函数 `parse_bounded_int` / `filter_docs` / `sort_docs` / `paginate_items` / `build_doc_summary` / `build_doc_detail` / `build_chunk_items`；路由 `/content.html`、`/contents`、`/contents/{doc_id}`。`page`/`page_size` 用 `str | None` 接收后手动解析（越界钳制，不返回 422）；`page` 超总页数返回 `items=[]`、`total` 真实。筛选：具体值经 `expand_filter_value` 并入「通用」，非法枚举直接返回 200 空结果；keyword 去空格后不区分大小写匹配 `article_title`/`scenario`/`author`/`source_file`。排序：列表 `doc_id` 升序，切片 `(part, chunk_id)` 升序。错误：404 `{"error":"文档不存在"}`、500 `{"error":"查询文档列表失败" / "查询文档详情失败"}`。
+- 数据量小（MVP）：先 `list_doc_metadata()` 全量取 docs，再内存筛选/排序/分页；不新增依赖与环境变量。
+- `page/content.html` 原生 HTML/CSS/JS 单页双栏：元素 id 与函数名按 SPEC-M3 §3.4/§7.3（`buildQuery` / `loadList` / `renderList` / `renderDocCard` / `loadDetail` / `renderDetail` / `renderPagination` / `resetFilters`）；数据一律 `textContent` 写入，不用 `innerHTML` 拼数据；正文 `white-space: pre-wrap`；`fetch(..., {cache: 'no-store'})`；只读页无任何写操作控件。
+- 验收注意：库内只有 1 篇文档时，「用例 3/9」的换页点击不可测，需在验收记录如实注明「当前只有 1 篇，上一页/下一页禁用已验证，换页不适用」，不得写成换页已测。
+
 ## 变更记录
 
 - 2026-12-28 v0.1 初稿（阶段 1 概要设计产出，待审核）
 - 2026-12-28 v0.2 审核通过：合入 D1–D8（LLM 百炼 qwen-flash、MCP 默认关闭、VLM 图片摘要启用、content.html 只读页、集合名 `parenting_chunks`/`parenting_docs`、枚举兜底、内存任务状态、高风险固定话术）；新增 §11 枚举兜底、§12 安全兜底、§13 任务状态与内容浏览；SSE final 增加 `intent`/`sources`；Mongo 集合统一 `chat_history`
 - 2026-12-28 v0.3 M1 验收沉淀：§4 补“`.env` 只在 `common/config/__init__.py` 统一加载”；§5 补“prompt 字面大括号双写”；新增 §15 服务入口 `sys.path`、§16 BGE-M3 向量化（FlagEmbedding 适配、1024 维校验、sparse key 转 int）；§14 自检清单补“验收记录不得虚报/入口/配置加载/prompt 大括号”三条（对应 D12–D16）
 - 2026-12-28 v0.4 M2 验收沉淀：§5/§12 补第三个固定话术 `no_result_fallback.prompt`（检索全空不调 LLM）；§6 补“LangGraph 并行分支节点只返回本路字段部分 dict，不返回完整 state”；§8 补 `progress` 兼容事件与兜底话术一次性推 delta；§14 自检清单补并行返回与固定话术两条；新增 §17 检索问答链路（检索图、query_service 8001、FlagReranker `devices` 与降级覆盖范围、Mongo 历史常量、chat.html 防 XSS）（D17）
+- 2026-12-29 v0.5 M3 验收沉淀：§14 自检清单补 `escape_milvus_string` / 不泄露向量字段 / 参数越界纠正与非法枚举空结果两条（D19）；新增 §18 内容浏览链路（字段白名单常量、三个只读 Milvus 函数、7 个纯函数与 3 路由、`content_constants` 不新增依赖、`content.html` 交互与防 XSS、单文档时换页用例如实标注）（D20）

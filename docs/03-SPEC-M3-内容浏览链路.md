@@ -648,13 +648,13 @@ FUNCTION build_chunk_items(chunks):
 
 | 用例 | 结果（通过/失败/待执行/部分验证） | 证据（日志/输出摘要） | 日期 |
 |---|---|---|---|
-| 用例 1 | 待执行 | — | — |
-| 用例 2 | 待执行 | — | — |
-| 用例 3 | 待执行 | — | — |
-| 用例 4 | 待执行 | — | — |
-| 用例 5 | 待执行 | — | — |
-| 用例 6 | 待执行 | — | — |
-| 用例 7 | 待执行 | — | — |
-| 用例 8 | 待执行 | — | — |
-| 用例 9 | 待执行 | — | — |
-| 用例 10 | 待执行 | — | — |
+| 用例 1 | 通过 | 参数纠正输出 `[1,1,1,1,1,2]`、`[20,20,1,1,100,10]`；筛选输出依次为 `['a','b']`、`['b']`、`[]`、`['b']`、`['b']`、`['a','b','c']`，与 SPEC 期望完全一致。 | 2026-12-29 |
+| 用例 2 | 通过 | `GET /contents` HTTP 200；响应键 `total,page,page_size,items`；`page=1、page_size=20、total=1、items=1`，与 `list_doc_metadata()` 总数一致；每条 item 键恰好为 10 个字段；响应文本不含 `dense_vector/sparse_vector/file_title`。 | 2026-12-29 |
+| 用例 3 | 通过 | 7 组请求全部 HTTP 200（无 422）：`page_size=2` 返回 1 条且 total=1；`page=2&page_size=2` 返回 page=2、items=[]、total=1（当前总数 1，`total>2` 换页条件不适用）；`page=999` → page=999、items=[]、total=1；`page=0` → page=1；`abc/xyz` → 1/20；`page_size=500` → 100；`page_size=0` → 1 且 len(items)≤1。 | 2026-12-29 |
+| 用例 4 | 通过 | `age_group=3-6岁` → 200、total=1、全部来源 age_group∈{3-6岁,通用}；`age_group=通用` → 200、total=1 且均为通用；`content_type=育儿建议` → 200、total=1 且精确匹配；`keyword=发脾气` → 200、total=1 且命中四字段之一；`keyword=zzz_不存在` → 200、total=0；`age_group=乱写` 与 `problem_type=乱写` 均 200、total=0；全空/空白筛选 total=1 与默认一致。 | 2026-12-29 |
+| 用例 5 | 通过 | `GET /contents/孩子发脾气时的家庭应对方法` HTTP 200；doc 键恰好为 11 字段；`chunks=9` 且等于 `doc.chunk_count=9`；每个 chunk 键恰好 5 字段；按 `(part, chunk_id)` 升序；响应文本不含向量字段/`file_title`。 | 2026-12-29 |
+| 用例 6 | 通过 | `GET /contents/不存在的文档xyz` → HTTP 404，`{"error": "文档不存在"}`。 | 2026-12-29 |
+| 用例 7 | 部分验证（mock） | mock `list_doc_metadata` 抛 `RuntimeError` → `content_list()` 返回 500 `{"error":"查询文档列表失败"}`；mock `get_doc_metadata` 抛异常 → `content_detail('x')` 返回 500 `{"error":"查询文档详情失败"}`；日志记录 `查询内容列表失败` / `查询内容详情失败`。 | 2026-12-29 |
+| 用例 8 | 通过 | `GET /content.html` → 200、`text/html; charset=utf-8`，正文含“内容浏览”；`GET /chat.html` → 200；`GET /health` → 200 `{"status":"ok"}`。 | 2026-12-29 |
+| 用例 9 | 通过 | 无头 Edge 实测：初始卡片 1 张、`第 1 / 1 页，共 1 条`、右栏提示“请选择左侧文档查看详情”、无编辑/删除/重跑/上传控件；搜索“发脾气”后卡片 1 张且回第 1 页；重置后关键词清空、列表恢复、右栏恢复提示；点击首卡片后标题一致、9 条切片、首条正文前缀与接口一致、卡片高亮 1 张、元数据完整；当前仅 1 篇文档 `totalPages=1`，上一页/下一页均禁用（换页点击条件不适用）。 | 2026-12-29 |
+| 用例 10 | 通过 | `POST /contents` → HTTP 405；列表响应、详情响应与 `/content.html` 正文拼接后不含 `dense_vector`、`sparse_vector`、`file_title`、`OPENAI_API_KEY`、`MILVUS_URL`、`BGE_M3_PATH`、`MONGO_URL`、`.env`。 | 2026-12-29 |

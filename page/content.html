@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>育儿知识库 · 内容浏览</title>
+  <style>
+    :root { --bg: #f5f7fb; --card: #fff; --line: #e3e8f0; --text: #1f2937; --muted: #6b7280; --primary: #2563eb; --err: #dc2626; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: "Microsoft YaHei", system-ui, -apple-system, sans-serif; }
+    .page { max-width: 1280px; margin: 0 auto; padding: 18px; }
+    .topbar { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin-bottom: 14px; box-shadow: 0 2px 10px rgba(15, 23, 42, .04); }
+    .title { font-size: 20px; font-weight: 700; margin: 0; }
+    .subtitle { color: var(--muted); font-size: 13px; margin-left: 10px; font-weight: 400; }
+    .filters { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; box-shadow: 0 2px 10px rgba(15, 23, 42, .04); }
+    .filters input, .filters select { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 14px; font-family: inherit; background: #fff; color: var(--text); outline: none; }
+    .filters input { width: 220px; }
+    .filters input:focus, .filters select:focus { border-color: #93c5fd; }
+    button { border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--text); padding: 8px 14px; font-size: 14px; cursor: pointer; font-family: inherit; }
+    button.primary { border: 0; background: var(--primary); color: #fff; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .layout { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 14px; align-items: start; }
+    .pane { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 10px rgba(15, 23, 42, .04); min-width: 0; }
+    .list-pane { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .list-status { color: var(--muted); font-size: 13px; min-height: 18px; }
+    .list-status.error { color: var(--err); }
+    .doc-list { display: flex; flex-direction: column; gap: 10px; }
+    .doc-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; cursor: pointer; background: #fff; transition: border-color .15s, box-shadow .15s; }
+    .doc-card:hover, .doc-card:focus { border-color: #93c5fd; outline: none; box-shadow: 0 0 0 2px rgba(37, 99, 235, .08); }
+    .doc-card.active { border-color: var(--primary); background: #eff6ff; }
+    .doc-title { font-size: 15px; font-weight: 600; line-height: 1.5; margin-bottom: 7px; word-break: break-word; }
+    .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 7px; }
+    .tag { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: #eef2ff; color: #3730a3; }
+    .doc-scenario { color: #374151; font-size: 13px; line-height: 1.6; margin-bottom: 6px; word-break: break-word; }
+    .doc-meta { color: var(--muted); font-size: 12px; line-height: 1.5; word-break: break-word; }
+    .empty-tip { color: var(--muted); font-size: 13px; padding: 16px 6px; text-align: center; }
+    .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
+    .page-info { color: var(--muted); font-size: 13px; text-align: center; flex: 1; }
+    .detail-pane { padding: 18px 20px; min-height: 420px; }
+    .detail-empty { color: var(--muted); font-size: 14px; padding: 80px 10px; text-align: center; }
+    .detail-empty.error { color: var(--err); }
+    .detail-title { font-size: 20px; line-height: 1.5; margin: 0 0 10px; word-break: break-word; }
+    .meta-grid { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; font-size: 13px; padding: 12px 0 4px; border-top: 1px solid var(--line); }
+    .meta-label { color: var(--muted); }
+    .meta-value { color: var(--text); word-break: break-word; white-space: pre-wrap; }
+    .section-title { font-size: 15px; font-weight: 600; margin: 20px 0 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .chunk-list { display: flex; flex-direction: column; gap: 12px; }
+    .chunk-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #fbfdff; }
+    .chunk-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 5px; }
+    .chunk-title { font-size: 14px; font-weight: 600; word-break: break-word; }
+    .chunk-id { color: var(--muted); font-size: 12px; word-break: break-all; }
+    .chunk-meta { color: var(--muted); font-size: 12px; margin-bottom: 8px; word-break: break-word; }
+    .chunk-content { font-size: 14px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; color: #111827; }
+    @media (max-width: 899px) {
+      .layout { grid-template-columns: 1fr; }
+      .filters input { width: 100%; }
+      .detail-pane { min-height: 240px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="topbar">
+      <h1 class="title">育儿知识库 · 内容浏览<span class="subtitle">只读查看已入库文档与切片</span></h1>
+    </div>
+
+    <div class="filters">
+      <input id="keywordInput" type="text" placeholder="搜索标题 / 场景 / 作者 / 来源文件">
+      <select id="ageGroupSelect" aria-label="年龄段">
+        <option value="">年龄段：全部</option>
+        <option value="0-3岁">0-3岁</option>
+        <option value="3-6岁">3-6岁</option>
+        <option value="6-12岁">6-12岁</option>
+        <option value="12+岁">12+岁</option>
+        <option value="通用">通用</option>
+        <option value="其他">其他</option>
+      </select>
+      <select id="problemTypeSelect" aria-label="问题类型">
+        <option value="">问题类型：全部</option>
+        <option value="情绪管理">情绪管理</option>
+        <option value="行为引导">行为引导</option>
+        <option value="学习能力">学习能力</option>
+        <option value="社交能力">社交能力</option>
+        <option value="亲子沟通">亲子沟通</option>
+        <option value="通用">通用</option>
+        <option value="其他">其他</option>
+      </select>
+      <select id="contentTypeSelect" aria-label="内容类型">
+        <option value="">内容类型：全部</option>
+        <option value="育儿建议">育儿建议</option>
+        <option value="专家文章">专家文章</option>
+        <option value="亲子案例">亲子案例</option>
+        <option value="沟通话术">沟通话术</option>
+        <option value="知识科普">知识科普</option>
+        <option value="其他">其他</option>
+      </select>
+      <button id="searchBtn" class="primary" type="button">查询</button>
+      <button id="resetBtn" type="button">重置</button>
+    </div>
+
+    <div class="layout">
+      <aside class="pane list-pane">
+        <div id="listStatus" class="list-status"></div>
+        <div id="docList" class="doc-list"></div>
+        <div class="pager">
+          <button id="prevBtn" type="button">上一页</button>
+          <span id="pageInfo" class="page-info"></span>
+          <button id="nextBtn" type="button">下一页</button>
+        </div>
+      </aside>
+
+      <section id="detailPanel" class="pane detail-pane">
+        <div id="detailEmpty" class="detail-empty">请选择左侧文档查看详情</div>
+        <div id="detailBody" hidden>
+          <h2 id="detailTitle" class="detail-title"></h2>
+          <div id="detailTags" class="tags"></div>
+          <div id="detailMeta" class="meta-grid"></div>
+          <div class="section-title">切片正文</div>
+          <div id="chunkList" class="chunk-list"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      page: 1,
+      pageSize: 20,
+      total: 0,
+      keyword: "",
+      ageGroup: "",
+      problemType: "",
+      contentType: "",
+      currentDocId: null
+    };
+
+    const keywordInput = document.getElementById('keywordInput');
+    const ageGroupSelect = document.getElementById('ageGroupSelect');
+    const problemTypeSelect = document.getElementById('problemTypeSelect');
+    const contentTypeSelect = document.getElementById('contentTypeSelect');
+    const searchBtn = document.getElementById('searchBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const listStatus = document.getElementById('listStatus');
+    const docList = document.getElementById('docList');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const pageInfo = document.getElementById('pageInfo');
+    const detailPanel = document.getElementById('detailPanel');
+    const detailEmpty = document.getElementById('detailEmpty');
+    const detailBody = document.getElementById('detailBody');
+    const detailTitle = document.getElementById('detailTitle');
+    const detailTags = document.getElementById('detailTags');
+    const detailMeta = document.getElementById('detailMeta');
+    const chunkList = document.getElementById('chunkList');
+
+    function displayValue(value) {
+      if (value === null || value === undefined || value === '') return '—';
+      return String(value);
+    }
+
+    function createTag(text) {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = text;
+      return tag;
+    }
+
+    function buildQuery() {
+      const params = new URLSearchParams();
+      params.set('page', String(state.page));
+      params.set('page_size', String(state.pageSize));
+      if (state.keyword) params.set('keyword', state.keyword);
+      if (state.ageGroup) params.set('age_group', state.ageGroup);
+      if (state.problemType) params.set('problem_type', state.problemType);
+      if (state.contentType) params.set('content_type', state.contentType);
+      return '/contents?' + params.toString();
+    }
+
+    function updateActiveCards() {
+      const cards = docList.querySelectorAll('.doc-card');
+      cards.forEach((card) => {
+        const active = card.dataset.docId === state.currentDocId;
+        card.classList.toggle('active', active);
+      });
+    }
+
+    function setDetailInitial(message) {
+      detailEmpty.textContent = message || '请选择左侧文档查看详情';
+      detailEmpty.classList.remove('error');
+      detailEmpty.hidden = false;
+      detailBody.hidden = true;
+      chunkList.textContent = '';
+    }
+
+    function renderPagination() {
+      const totalPages = Math.max(1, Math.ceil(state.total / state.pageSize));
+      pageInfo.textContent = '第 ' + state.page + ' / ' + totalPages + ' 页，共 ' + state.total + ' 条';
+      prevBtn.disabled = state.page <= 1;
+      nextBtn.disabled = state.page >= totalPages;
+    }
+
+    function renderDocCard(item) {
+      const card = document.createElement('div');
+      card.className = 'doc-card';
+      card.dataset.docId = item.doc_id || '';
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
+      if (state.currentDocId && state.currentDocId === item.doc_id) {
+        card.classList.add('active');
+      }
+
+      const title = document.createElement('div');
+      title.className = 'doc-title';
+      title.textContent = item.article_title || item.doc_id || '未命名文档';
+      card.appendChild(title);
+
+      const tags = document.createElement('div');
+      tags.className = 'tags';
+      [item.content_type, item.age_group, item.problem_type].filter(Boolean).forEach((text) => {
+        tags.appendChild(createTag(text));
+      });
+      if (tags.childNodes.length) card.appendChild(tags);
+
+      if (item.scenario) {
+        const scenario = document.createElement('div');
+        scenario.className = 'doc-scenario';
+        scenario.textContent = item.scenario;
+        card.appendChild(scenario);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'doc-meta';
+      meta.textContent = '作者：' + displayValue(item.author) + ' · 来源：' + displayValue(item.source_file) + ' · 切片：' + displayValue(item.chunk_count);
+      card.appendChild(meta);
+
+      card.addEventListener('click', () => loadDetail(item.doc_id));
+      card.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          loadDetail(item.doc_id);
+        }
+      });
+      return card;
+    }
+
+    function renderList(data) {
+      state.total = Number(data.total) || 0;
+      state.page = Number(data.page) || state.page;
+      state.pageSize = Number(data.page_size) || state.pageSize;
+      docList.textContent = '';
+
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-tip';
+        empty.textContent = '暂无符合条件的文档';
+        docList.appendChild(empty);
+      } else {
+        items.forEach((item) => {
+          docList.appendChild(renderDocCard(item));
+        });
+      }
+      listStatus.textContent = '共 ' + state.total + ' 条';
+      listStatus.classList.remove('error');
+      renderPagination();
+    }
+
+    function loadList() {
+      listStatus.textContent = '正在加载…';
+      listStatus.classList.remove('error');
+      fetch(buildQuery(), { cache: 'no-store' })
+        .then(async (response) => {
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(data.error || '加载失败，请稍后重试');
+          }
+          renderList(data);
+        })
+        .catch((err) => {
+          listStatus.textContent = err.message || '加载失败，请稍后重试';
+          listStatus.classList.add('error');
+          docList.textContent = '';
+          state.total = 0;
+          renderPagination();
+        });
+    }
+
+    function renderDetail(data) {
+      const doc = data.doc || {};
+      const chunks = Array.isArray(data.chunks) ? data.chunks : [];
+      state.currentDocId = doc.doc_id || state.currentDocId;
+      updateActiveCards();
+
+      detailTitle.textContent = doc.article_title || doc.doc_id || '未命名文档';
+
+      detailTags.textContent = '';
+      [doc.content_type, doc.age_group, doc.problem_type].filter(Boolean).forEach((text) => {
+        detailTags.appendChild(createTag(text));
+      });
+
+      detailMeta.textContent = '';
+      const metaRows = [
+        ['文档 ID', doc.doc_id],
+        ['作者', doc.author],
+        ['内容类型', doc.content_type],
+        ['年龄段', doc.age_group],
+        ['问题类型', doc.problem_type],
+        ['场景描述', doc.scenario],
+        ['来源文件', doc.source_file],
+        ['来源路径', doc.source_path],
+        ['来源链接', doc.source_url],
+        ['切片数量', doc.chunk_count]
+      ];
+      metaRows.forEach(([label, value]) => {
+        const labelEl = document.createElement('div');
+        labelEl.className = 'meta-label';
+        labelEl.textContent = label;
+        const valueEl = document.createElement('div');
+        valueEl.className = 'meta-value';
+        valueEl.textContent = displayValue(value);
+        detailMeta.appendChild(labelEl);
+        detailMeta.appendChild(valueEl);
+      });
+
+      chunkList.textContent = '';
+      if (!chunks.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-tip';
+        empty.textContent = '暂无切片正文';
+        chunkList.appendChild(empty);
+      } else {
+        chunks.forEach((chunk) => {
+          const card = document.createElement('div');
+          card.className = 'chunk-card';
+
+          const head = document.createElement('div');
+          head.className = 'chunk-head';
+          const title = document.createElement('div');
+          title.className = 'chunk-title';
+          title.textContent = displayValue(chunk.title);
+          const chunkId = document.createElement('div');
+          chunkId.className = 'chunk-id';
+          chunkId.textContent = displayValue(chunk.chunk_id);
+          head.appendChild(title);
+          head.appendChild(chunkId);
+
+          const meta = document.createElement('div');
+          meta.className = 'chunk-meta';
+          meta.textContent = '上级标题：' + displayValue(chunk.parent_title) + ' · 片段：' + displayValue(chunk.part);
+
+          const content = document.createElement('div');
+          content.className = 'chunk-content';
+          content.textContent = chunk.content || '';
+
+          card.appendChild(head);
+          card.appendChild(meta);
+          card.appendChild(content);
+          chunkList.appendChild(card);
+        });
+      }
+
+      detailEmpty.hidden = true;
+      detailBody.hidden = false;
+    }
+
+    function loadDetail(docId) {
+      state.currentDocId = docId;
+      updateActiveCards();
+      detailBody.hidden = true;
+      detailEmpty.hidden = false;
+      detailEmpty.classList.remove('error');
+      detailEmpty.textContent = '正在加载文档详情…';
+
+      fetch('/contents/' + encodeURIComponent(docId), { cache: 'no-store' })
+        .then(async (response) => {
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(data.error || '加载失败，请稍后重试');
+          }
+          renderDetail(data);
+        })
+        .catch((err) => {
+          state.currentDocId = null;
+          updateActiveCards();
+          detailEmpty.hidden = false;
+          detailEmpty.classList.add('error');
+          detailEmpty.textContent = err.message || '加载失败，请稍后重试';
+          detailBody.hidden = true;
+        });
+    }
+
+    function applyFilters() {
+      state.keyword = keywordInput.value.trim();
+      state.ageGroup = ageGroupSelect.value;
+      state.problemType = problemTypeSelect.value;
+      state.contentType = contentTypeSelect.value;
+      state.page = 1;
+      loadList();
+    }
+
+    function resetFilters() {
+      keywordInput.value = '';
+      ageGroupSelect.value = '';
+      problemTypeSelect.value = '';
+      contentTypeSelect.value = '';
+      state.keyword = '';
+      state.ageGroup = '';
+      state.problemType = '';
+      state.contentType = '';
+      state.page = 1;
+      state.currentDocId = null;
+      updateActiveCards();
+      detailTitle.textContent = '';
+      detailTags.textContent = '';
+      detailMeta.textContent = '';
+      setDetailInitial('请选择左侧文档查看详情');
+      loadList();
+    }
+
+    searchBtn.addEventListener('click', applyFilters);
+    resetBtn.addEventListener('click', resetFilters);
+    keywordInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        applyFilters();
+      }
+    });
+    prevBtn.addEventListener('click', () => {
+      if (state.page > 1) {
+        state.page -= 1;
+        loadList();
+      }
+    });
+    nextBtn.addEventListener('click', () => {
+      const totalPages = Math.max(1, Math.ceil(state.total / state.pageSize));
+      if (state.page < totalPages) {
+        state.page += 1;
+        loadList();
+      }
+    });
+
+    loadList();
+  </script>
+</body>
+</html>
