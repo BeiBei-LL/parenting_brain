@@ -6,10 +6,10 @@
 ## 设计文档地图
 - 需求：`docs/requirements/需求说明.md`
 - 环境部署：`docs/00-环境部署手册.md`（阶段 2.5：uv/依赖/中间件/模型/`.env`/冒烟验收）
-- 决策记录：`docs/00-决策记录.md`（D1–D20 已确认）
+- 决策记录：`docs/00-决策记录.md`（D1–D22 已确认）
 - 概要设计总纲：`docs/01-概要设计总纲.md`（v1.0 已审核）
 - 数据对象设计：`docs/02-数据对象设计.md`（v1.0 已审核；§9 已补 `no_result_fallback.prompt`）
-- 模块 SPEC：`docs/03-SPEC-M1-内容导入链路.md`（v1.0 已审核、**M1 已实现**：用例 1/3/4/6/7 通过，用例 5 部分 mock 验证，用例 2 带图 PDF + MinerU/VLM 待补跑）；`docs/03-SPEC-M2-检索问答链路.md`（**v1.0 已审核冻结、M2 已实现**：用例 1/2/3/4/5/6/9/10 通过，用例 7/8 部分验证（mock））；`docs/03-SPEC-M3-内容浏览链路.md`（**v1.0 已审核冻结、M3 已实现**：用例 1/2/3/4/5/6/8/9/10 通过，用例 7 部分验证（mock）；下一步 M4 可选评估（Ragas）或项目收尾）
+- 模块 SPEC：`docs/03-SPEC-M1-内容导入链路.md`（v1.0 已审核、**M1 已实现**：用例 1/2/3/4/6/7 通过，用例 5 部分 mock 验证；用例 2 于 2026-12-29 用 6 页含图节选 PDF 补跑通过，MinerU 在线 API 单文件上限 200 页）；`docs/03-SPEC-M2-检索问答链路.md`（**v1.0 已审核冻结、M2 已实现**：用例 1/2/3/4/5/6/9/10 通过，用例 7/8 部分验证（mock））；`docs/03-SPEC-M3-内容浏览链路.md`（**v1.0 已审核冻结、M3 已实现**：用例 1/2/3/4/5/6/8/9/10 通过，用例 7 部分验证（mock）；下一步 M4 可选评估（Ragas）或项目收尾）；`docs/03-SPEC-M1A-大PDF切分导入.md`（**v1.0 已审核冻结**，Q1–Q10 + 2 项补充确认：MinerU 单文件 200 页上限的「切分→逐片解析→合并」增量模块，改 `utils/pdf_split_utils.py` 新增 + `node_pdf_to_md.py` / `mineru_config.py` / `.env.example`，`uv add pypdf`；下一步按附录 A 实施指令交 Claude Code 实现）
 - 参照项目（只读）：`D:\Project\project_01\shopkeeper_brain`
 
 ## 强制工作流（必须遵守）

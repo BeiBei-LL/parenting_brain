@@ -3,7 +3,7 @@ name: dev-conventions
 description: 育儿知识库项目开发规范。写代码、实现节点、新增接口或配置、评审代码时必须遵守。触发词：写代码、实现节点、新增接口、新增配置、评审代码、开发规范、编码规范。
 ---
 
-# 育儿知识库 开发规范（v0.5 · 持续维护）
+# 育儿知识库 开发规范（v0.6 · 持续维护）
 
 > 维护规则：每完成一个模块验收，如产生新的约定，追加/修订对应条目，并在文末「变更记录」记一笔。本文件是项目唯一的开发规范来源；与 `docs/01-概要设计总纲.md` 冲突时以本文件为准并回头修订总纲。2026-12-28 审核结论（总纲 §10 D1–D8）已合入本版。
 
@@ -182,6 +182,14 @@ def node_xxx(state: QueryGraphState):
 - `page/content.html` 原生 HTML/CSS/JS 单页双栏：元素 id 与函数名按 SPEC-M3 §3.4/§7.3（`buildQuery` / `loadList` / `renderList` / `renderDocCard` / `loadDetail` / `renderDetail` / `renderPagination` / `resetFilters`）；数据一律 `textContent` 写入，不用 `innerHTML` 拼数据；正文 `white-space: pre-wrap`；`fetch(..., {cache: 'no-store'})`；只读页无任何写操作控件。
 - 验收注意：库内只有 1 篇文档时，「用例 3/9」的换页点击不可测，需在验收记录如实注明「当前只有 1 篇，上一页/下一页禁用已验证，换页不适用」，不得写成换页已测。
 
+## 19. 带图 PDF 导入与 MinerU 上限（M1 用例 2 补验沉淀）
+
+- MinerU 在线 API 单文件 **≤200 页**：超限时任务 `status=failed`，`extract_state=failed`，`err_msg=number of pages exceeds limit (200 pages), please split the file and try again`（`doc/儿童性格心理学.pdf` 300 页即此情况）。测试/演示用带图 PDF 须先压到 200 页以内；测试节选可用 `uv run --no-project --with pypdf` 临时抽页生成（不改项目依赖，节选件 `doc/儿童性格心理学_节选.pdf` 6 页 2 图）。
+- 带图 PDF 导入图链路：`node_entry` → `node_pdf_to_md`（MinerU 上传/轮询/解压选 md）→ `node_md_img`（扫描 `{stem}/images` → VLM 摘要（≤100 字）→ 上传 MinIO `images/{file_title}/` → 替换 Markdown 图片 → 备份 `{stem}_new.md`）→ `node_document_split` → 元数据 → 向量 → Milvus。
+- 用例 2 验收证据点：`/status` `status=completed` 且 `done_tasks` 含 `PDF转Markdown`、`图片摘要处理`；日志有 `完成:<hash>.jpg的视觉识别，摘要长度=`、`图片上传 MinIO 成功`、`Markdown 图片替换完成`；`output/{yyyymmdd}/{task_id}/{stem}/{stem}_new.md` 图片链接形如 `![摘要](http://192.168.74.129:9000/knowledge-base-files/images/{file_title}/{hash}.jpg)`；Milvus 切片 `content` 含摘要文本、`docs` 的 `chunk_count` 与切片数一致；MinIO 对象存在（实测 2 图 / 6 切片 / docs 1 条）。
+- 已知展示小瑕疵：节点抛异常失败时该节点会残留在 `running_tasks`（如 `["PDF转Markdown"]`），`status=failed` 为准；不影响数据，不单独为此改导入框架。
+- 运行产物 `output/`、日志 `logs/`、测试上传 PDF 不提交；节选 PDF 如需保留请放 `doc/` 并在验收记录注明来源页范围。
+
 ## 变更记录
 
 - 2026-12-28 v0.1 初稿（阶段 1 概要设计产出，待审核）
@@ -189,3 +197,4 @@ def node_xxx(state: QueryGraphState):
 - 2026-12-28 v0.3 M1 验收沉淀：§4 补“`.env` 只在 `common/config/__init__.py` 统一加载”；§5 补“prompt 字面大括号双写”；新增 §15 服务入口 `sys.path`、§16 BGE-M3 向量化（FlagEmbedding 适配、1024 维校验、sparse key 转 int）；§14 自检清单补“验收记录不得虚报/入口/配置加载/prompt 大括号”三条（对应 D12–D16）
 - 2026-12-28 v0.4 M2 验收沉淀：§5/§12 补第三个固定话术 `no_result_fallback.prompt`（检索全空不调 LLM）；§6 补“LangGraph 并行分支节点只返回本路字段部分 dict，不返回完整 state”；§8 补 `progress` 兼容事件与兜底话术一次性推 delta；§14 自检清单补并行返回与固定话术两条；新增 §17 检索问答链路（检索图、query_service 8001、FlagReranker `devices` 与降级覆盖范围、Mongo 历史常量、chat.html 防 XSS）（D17）
 - 2026-12-29 v0.5 M3 验收沉淀：§14 自检清单补 `escape_milvus_string` / 不泄露向量字段 / 参数越界纠正与非法枚举空结果两条（D19）；新增 §18 内容浏览链路（字段白名单常量、三个只读 Milvus 函数、7 个纯函数与 3 路由、`content_constants` 不新增依赖、`content.html` 交互与防 XSS、单文档时换页用例如实标注）（D20）
+- 2026-12-29 v0.6 M1 用例 2 补验沉淀：新增 §19 带图 PDF 导入与 MinerU 上限（200 页限制与节选法、`node_md_img` 全链路证据点、失败任务 running_tasks 残留为已知展示小瑕疵、运行产物不提交）（D21）
