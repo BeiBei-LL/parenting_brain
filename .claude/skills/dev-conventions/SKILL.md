@@ -3,7 +3,7 @@ name: dev-conventions
 description: 育儿知识库项目开发规范。写代码、实现节点、新增接口或配置、评审代码时必须遵守。触发词：写代码、实现节点、新增接口、新增配置、评审代码、开发规范、编码规范。
 ---
 
-# 育儿知识库 开发规范（v0.8 · 持续维护）
+# 育儿知识库 开发规范（v1.1 · 持续维护）
 
 > 维护规则：每完成一个模块验收，如产生新的约定，追加/修订对应条目，并在文末「变更记录」记一笔。本文件是项目唯一的开发规范来源；与 `docs/01-概要设计总纲.md` 冲突时以本文件为准并回头修订总纲。2026-12-28 审核结论（总纲 §10 D1–D8）已合入本版。
 
@@ -147,6 +147,8 @@ def node_xxx(state: QueryGraphState):
 - [ ] 只读内容浏览接口参数（`page`/`page_size`）越界自动纠正不报 422；筛选非法枚举返回 200 空结果（M3，D19）
 - [ ] 大 PDF 切分的页数阈值/总页数阈值统一走 `mineru_config` + `normalize_split_limits`（代码钳制 ≤200），节点内不硬编码 200/2000；合并后 `{stem}.md` 与 `{stem}/images/` 位置与单次解析一致，下游节点不感知 `parts/`（M1A，D22）
 - [ ] 改 `answer_out.prompt` 等答案类提示词时保留五段标题（无内容写“暂无”）与既有 3 个占位符，不多不少；切片预处理（标题归一化）/残片过滤作为纯函数插在 `step_1` 后、`step_3` 后，不改 `step_1–step_5` 既有行为且过滤在 `step_5` 编号/备份之前；两份切片产物（JSON 与 Milvus）的 `chunk_id` 仍从 `#0000` 连续（M2A，D24）
+- [ ] Ragas 评估前后对比按**共同有效题集**算均值并注明空值题号，不拿不同题集的“各 N 条有效均值”直接比；答案不得出现参考内容之外的事实（M2A 验收，D25）
+- [ ] 过滤降级只在 `milvus_utils.hybrid_search_with_filter_fallback` 内做：0 命中且带 `content_type` 才降级、最多重查 1 次、用拷贝不改入参、复用同一份向量、只写日志不写 state；两路检索节点向量化仍只调 1 次；`query_confirm.prompt` 的 `content_type` 默认 null（明确点名形态才填）（M2B，D26）
 
 ## 15. 服务入口与启动（M1 沉淀）
 
@@ -211,6 +213,25 @@ def node_xxx(state: QueryGraphState):
 - 章标题残片过滤（`step_3b_drop_chapter_title_residue`，纯列表）：取 `body` 时若 `content` 首行 `strip()` 以 `#` 开头则剥掉首行（细切块 `title` 带 `_1` 后缀、首行是父标题，**不能**用 `title + "\n"` 去切）；`body` 非空行仅 1 行 + 长度 < `RESIDUE_MAX_BODY_CHARS`(50) + 匹配 `^第[一二三四五六七八九十百零〇两0-9]+章(\s|$)` + 不含 `![` → 丢弃；`dropped` 非空写 info 日志（最多前 5 个 title）；过滤后为空抛 `ValueError("切片过滤后为空")`；在 `step_3` 后、`step_4`/`step_5` 之前执行，保证 `chunk_id` 连续重排与备份 JSON 一致。
 - 重导与评估留痕：改切片逻辑后用现有 `POST /upload` 按整本重传（同 `file_title` 先删后插，幂等），不写重导脚本、不清理旧 MinIO 对象；重导前 `cp eval/qa_result.csv eval/qa_result_before_ac.csv`；重导后核对 chunks 数 = `docs.chunk_count`、`chunk_id` 连续、title 断言（含修复父标题的块数、旧标题残留 0、无单行 `第X章` 残片）；评估前后对比表写进 SPEC 验收记录并如实标注空值题。
 - 指标口径提醒：Ragas `context_precision` 只用「问题 + GT + 每条上下文」判 0/1 后按名次算 AP，**不看答案**；答案长度/扩写影响的是 `answer_correctness` / `answer_relevancy`。只覆盖 GT 一部分的上下文基本判 0，所以“总览/列举”类问题需要目录/序言类能一次给全的块排前面。诊断 Ragas 低分先拆“召回（哪些块、什么名次）”与“答案（是否扩写、是否编造）”，再定改 prompt / 改重排 / 修切片。
+- **评估对比必须同题集**（M2A 验收教训，D25）：`query_confirm` 的 `content_type` 抽取有抖动，会让不同轮次的“有效题”（context 非空）题号不同（M2A 旧轮缺 Q8、新轮缺 Q7）。两次“各 9 条有效均值”不可直接比；必须按共同有效题集算均值并在表里注明题号，空值题单独列出。单题 `context_precision` 复算波动可达 ±0.15，不要据单题小幅变化下结论。
+- **prompt 规则要可验证、要防过度压缩**（M2A 验收教训，D25）：只写“按题型裁剪”LLM 未必遵守（Q6 三块仍展开），需硬措辞（“这三节正文只允许出现‘暂无’两个字”）+ 输出前自检句；同时“≤500 字”会把列举型要点压掉（Q5 correctness 0.9004→0.6259），列举型/事实型应以“列全参考内容中的要点”为先并放宽字数。答案里出现参考内容没有的事实（如问“说谎”却写“3—7 岁认知发展”）会直接把 faithfulness 打到 0.125，必须显式禁止补写。
+- **过滤条件与文档级标签的冲突**（M2A 验收教训，D25）：`content_type` 是文档级精确匹配（不并入「通用」），LLM 一旦推断出 `育儿建议`，整本 `知识科普` 的书就被筛掉 → 0 命中走 `no_result_fallback`；`age_group`/`problem_type` 因并入「通用」不易误杀。因此 `content_type` 默认应为 null，且检索 0 命中时要有去 `content_type` 的降级重查（M2B）。
+
+## 22. 过滤降级与答案裁剪（M2B SPEC 审核沉淀）
+
+- `query_confirm.prompt` v1.1 抽取策略：`content_type` **默认一律 null**，只有用户明确点名内容形态才填（“育儿建议清单/建议清单”→育儿建议、“专家文章/文章”→专家文章、“亲子案例/案例”→亲子案例、“沟通话术/话术”→沟通话术、“知识科普/科普”→知识科普）；“教养建议/教育方法/怎么引导/为什么/书中提出”等主题词**禁止**推断 `content_type`。`problem_type` 仍允许场景推断（并入「通用」不易误杀），但“书中/分为哪几类/有哪些教养建议/有什么特点”等总览列举类一律 null；`age_group` 规则不变。第 1/2/3 条与输出 JSON 格式逐字保留，只重写第 4 条；占位符仍只有 `{history_text}`/`{query}`，字面大括号双写。
+- 检索 0 命中降级（`utils/clients/milvus_utils.py::hybrid_search_with_filter_fallback`）：`build_filter_expr(filters)` 查一次 → 命中非空直接返回；空且 `filters.content_type` 非空 → `relaxed = dict(filters); relaxed["content_type"] = None`，**用同一份 dense/sparse 重查 1 次**（不重新向量化），`logger.warning` 记“过滤降级：… expr=… → …”、`logger.info` 记“过滤降级后命中 N 条”；空且无 `content_type` → 只 warning“混合检索无结果”，返回 `[]`。最多重查 1 次、不递归、不对 `age_group`/`problem_type` 降级、不改入参、不写 state；仍空由原 `no_result_fallback` 兜底。配套抽出 `_parse_search_hits`（entity 拷贝、chunk_id 兜底、score float、part int 兜底 1）与 `_search_and_parse`（`norm_score=True`、`HYBRID_WEIGHTS`、`CHUNK_OUTPUT_FIELDS`），行为与原两节点解析一致。
+- 两路检索节点只改 `select_chunks_in_milvus` 内部：向量化 1 次 → 调降级函数 → 保留“普通混合检索命中 N 条”/“HyDE 混合检索命中 N 条”日志；删除节点内重复的检索/解析代码与不再使用的 import；`@node_log`、7 步 TODO、`@step_log` 名、HyDE 文本拼接与失败置空、并行分支只返回本路字段 dict 全部保留。
+- `answer_out.prompt` v1.2 硬化（承接 M2A 用例 3 失败与 Q4/Q5 过压缩）：列举型/事实型【方法建议】【沟通话术】【注意事项】三节正文**只允许出现“暂无”两个字**（不得有条目/句子/编号/引号话术）；【详细解释】列全参考内容中每一个并列条目、每条 ≤30 字、不为省字数省略；列举型/事实型字数放宽 ≤700（一般仍 ≤500）；不用“全部/共 X 条”穷尽表述（上下文缺条目时不声称列全）；禁止补写年龄段/发展阶段/原因解释等参考内容外事实，主题不符写“知识库中暂未找到……”其余四节“暂无”；**输出前自检三条**（三节是否只有“暂无”、有无参考外事实、并列条目是否列全）。五段标题与 `{context}`/`{history}`/`{question}` 三占位符不变。
+- 边界（M2B 明确不做）：不改重排阈值/`RETRIEVAL_TOP_K`/RRF 权重、不改图结构与 state、不重导文档、不改 `eval.py`/`qa.csv`；Q6“奖罚分明”`#0065/#0066` 在库但未进 RRF 前 10 属召回/排序问题，另批调参。评估重跑前备份 `eval/qa_result_before_m2b.csv`，目标 10 题 context 全部非空，均值按共同有效题集并注明空值题号。
+
+## 23. 项目收尾与最终评估（沉淀）
+
+- 收尾交付：根目录 `README.md`（功能特性、架构、目录结构、快速开始、接口一览、库内文档、评估摘要、文档地图、已知限制）+ `docs/04-评估报告-Ragas.md`（方法、三轮迭代与空值题、同题集均值、逐题明细、噪声说明、复现步骤、结论）；README 中只写 `.env` 变量名与分组，不出现真实 Key/密码。
+- 评估留痕：每轮重跑前备份 `eval/qa_result_before_<tag>.csv`（`_before_ac` = M2A 前、`_before_m2b` = M2A 后），最终轮为 `eval/qa_result.csv`；报告必须写清每轮有效题号与空值题（初始缺 Q8、M2A 缺 Q7、M2B 全有值），跨轮比较只取共同题集。
+- 最终基线（共同 8 题 Q1–Q6/Q9/Q10，初始→M2A→M2B）：faithfulness 0.9527→0.8601→0.9861、answer_relevancy 0.8026→0.7836→0.7059、context_precision 0.6876→0.6580→0.8255、context_recall 0.8125→0.8125→0.9375、answer_correctness 0.5738→0.6701→0.7532；M2B 全量 10 题均值 0.9436/0.7166/0.8604/0.9250/0.7328。
+- 噪声判定：`answer_relevancy=0.0` 且答案正常（Q3）按单指标异常处理；答案与上下文几乎不变而 correctness 变动（Q2）按 LLM 判定抖动处理；多召回使答案完整但 AP 排位下降导致 precision 降（Q6）按口径效应处理——都不要据此改 prompt/切片；结论以下一档数据（同题集均值 + 重点题逐条复核）为准。
+- 已知遗留（后续优化入口）：小测试/分数阐释问卷类切片（`#0144` 等）进入上下文稀释要点；重排阈值/召回数量未调参（Q1 0.2917、Q6 0.3595 precision 偏低）；混合问句题型边界（Q7“为什么…怎么做”三节写“暂无”）。
 
 ## 变更记录
 
@@ -222,3 +243,6 @@ def node_xxx(state: QueryGraphState):
 - 2026-12-29 v0.6 M1 用例 2 补验沉淀：新增 §19 带图 PDF 导入与 MinerU 上限（200 页限制与节选法、`node_md_img` 全链路证据点、失败任务 running_tasks 残留为已知展示小瑕疵、运行产物不提交）（D21）
 - 2026-12-29 v0.7 M1A 验收沉淀：§14 自检补“切分阈值走 config/钳制、合并后下游不感知 parts/”一条；新增 §20 大 PDF 切分导入（触发与上限、顶层书签切点算法、逐片解析与重试/超时、合并与图片去重改名、失败原子性、pypdf 与两个环境变量、验收证据点与单测要点）（D22/D23）
 - 2026-12-29 v0.8 M2A SPEC 审核沉淀：§14 自检补“答案类 prompt 保留五段+3 占位符 / 切片纯函数插桩位置与 chunk_id 连续”一条；新增 §21 答案精细度与切片修复（answer_out v1.1 规则、标题归一化、章标题残片过滤、重导与评估留痕、Ragas 指标口径提醒）（D24）
+- 2026-12-29 v0.9 M2A 部分通过验收沉淀：§21 补“评估对比必须同题集 / prompt 规则要可验证且防过度压缩 / content_type 文档级精确匹配易整本筛掉”三条教训；§14 自检补“同题集均值对比 + 答案不得出现参考内容外事实”一条（D25）
+- 2026-12-29 v1.0 M2B SPEC 审核沉淀：新增 §22 过滤降级与答案裁剪（query_confirm v1.1 抽取策略、hybrid_search_with_filter_fallback 降级规则与两个辅助函数、两节点改造边界、answer_out v1.2 硬化与自检、本批不做清单）；§14 自检补“降级只在 milvus_utils 内做/最多 1 次/复用向量/content_type 默认 null”一条（D26）
+- 2026-12-29 v1.1 M2B 部分通过验收与项目收尾沉淀：新增 §23 项目收尾与最终评估（README/评估报告交付、评估留痕与空值题、最终基线数字、噪声判定口径、已知遗留）；§14 不变（D27）

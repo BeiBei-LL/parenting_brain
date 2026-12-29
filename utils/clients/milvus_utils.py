@@ -13,7 +13,11 @@ from common.constants.enums import (
     PROBLEM_TYPES,
     expand_filter_value,
 )
-from common.constants.query_constants import CHUNK_OUTPUT_FIELDS
+from common.constants.query_constants import (
+    CHUNK_OUTPUT_FIELDS,
+    HYBRID_WEIGHTS,
+    RETRIEVAL_TOP_K,
+)
 from common.logging.logger import logger
 from utils.escape_milvus_string_utils import escape_milvus_string
 
@@ -192,3 +196,89 @@ def list_doc_chunks(doc_id: str) -> list[dict]:
     except Exception as exc:
         logger.opt(exception=True).error(f"查询文档切片失败：doc_id={doc_id}，{exc}")
         raise RuntimeError(f"查询文档切片失败：{exc}") from exc
+
+
+def _parse_search_hits(response, retrieval_source: str) -> list[dict]:
+    """解析 Milvus 混合检索响应为 ChunkHit 列表。"""
+    if not response or not response[0]:
+        return []
+    hits = []
+    for item in response[0]:
+        entity = dict(item.get("entity") or {})
+        chunk_id = entity.get("chunk_id") or str(item.get("id", ""))
+        if not chunk_id:
+            continue
+        entity["chunk_id"] = chunk_id
+        entity["score"] = float(item.get("distance", 0.0) or 0.0)
+        entity["retrieval_source"] = retrieval_source
+        if "part" in entity:
+            try:
+                entity["part"] = int(entity["part"])
+            except (TypeError, ValueError):
+                entity["part"] = 1
+        hits.append(entity)
+    return hits
+
+
+def _search_and_parse(
+    dense_vector,
+    sparse_vector,
+    expr,
+    limit: int,
+    retrieval_source: str,
+) -> list[dict]:
+    """执行一次混合检索并解析命中。"""
+    reqs = create_hybrid_search_requests(
+        dense_vector=dense_vector,
+        sparse_vector=sparse_vector,
+        expr=expr,
+        limit=limit,
+    )
+    response = hybrid_search(
+        client=get_milvus_client(),
+        collection_name=milvus_config.chunks_collection,
+        reqs=reqs,
+        ranker_weights=HYBRID_WEIGHTS,
+        norm_score=True,
+        limit=limit,
+        output_fields=list(CHUNK_OUTPUT_FIELDS),
+    )
+    return _parse_search_hits(response, retrieval_source)
+
+
+def hybrid_search_with_filter_fallback(
+    dense_vector,
+    sparse_vector,
+    filters,
+    retrieval_source: str,
+    limit: int = RETRIEVAL_TOP_K,
+) -> list[dict]:
+    """带过滤混合检索；0 命中且含 content_type 时去掉它重查一次。"""
+    expr = build_filter_expr(filters)
+    hits = _search_and_parse(
+        dense_vector, sparse_vector, expr, limit, retrieval_source
+    )
+    if hits:
+        return hits
+
+    content_type = (filters or {}).get("content_type")
+    if not content_type:
+        logger.warning(
+            f"混合检索无结果：expr={expr}，retrieval_source={retrieval_source}"
+        )
+        return []
+
+    relaxed = dict(filters or {})
+    relaxed["content_type"] = None
+    relaxed_expr = build_filter_expr(relaxed)
+    logger.warning(
+        f"过滤降级：content_type={content_type} 无命中，去除 content_type 重查"
+        f"（expr={expr} → {relaxed_expr}，retrieval_source={retrieval_source}）"
+    )
+    hits = _search_and_parse(
+        dense_vector, sparse_vector, relaxed_expr, limit, retrieval_source
+    )
+    logger.info(
+        f"过滤降级后命中 {len(hits)} 条（retrieval_source={retrieval_source}）"
+    )
+    return hits

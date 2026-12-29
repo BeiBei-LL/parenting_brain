@@ -1,20 +1,9 @@
 from langchain_core.messages import HumanMessage
 from langchain_core.output_parsers import StrOutputParser
 
-from common.config.milvus_config import milvus_config
-from common.constants.query_constants import (
-    CHUNK_OUTPUT_FIELDS,
-    HYBRID_WEIGHTS,
-    RETRIEVAL_TOP_K,
-)
 from common.logging.logger import logger, node_log, step_log
 from processor.query_processor.state import QueryGraphState
-from utils.clients.milvus_utils import (
-    build_filter_expr,
-    create_hybrid_search_requests,
-    get_milvus_client,
-    hybrid_search,
-)
+from utils.clients.milvus_utils import hybrid_search_with_filter_fallback
 from utils.lm.embedding_utils import generate_embeddings
 from utils.lm.lm_utils import get_llm_client
 from utils.load_prompt import load_prompt
@@ -48,43 +37,12 @@ def call_llm_hyde(rewritten_query):
 def select_chunks_in_milvus(rewritten_query, hyde_answer, filters):
     text_to_embed = f"问题:{rewritten_query}\n假设性回答:{hyde_answer}"
     embedding = generate_embeddings([text_to_embed])
-    dense = embedding["dense"][0]
-    sparse = embedding["sparse"][0]
-    expr = build_filter_expr(filters)
-    reqs = create_hybrid_search_requests(
-        dense_vector=dense,
-        sparse_vector=sparse,
-        expr=expr,
-        limit=RETRIEVAL_TOP_K,
+    hits = hybrid_search_with_filter_fallback(
+        dense_vector=embedding["dense"][0],
+        sparse_vector=embedding["sparse"][0],
+        filters=filters,
+        retrieval_source="hyde",
     )
-    response = hybrid_search(
-        client=get_milvus_client(),
-        collection_name=milvus_config.chunks_collection,
-        reqs=reqs,
-        ranker_weights=HYBRID_WEIGHTS,
-        norm_score=True,
-        limit=RETRIEVAL_TOP_K,
-        output_fields=list(CHUNK_OUTPUT_FIELDS),
-    )
-    if not response or not response[0]:
-        logger.warning(f"HyDE 混合检索无结果：expr={expr}")
-        return []
-
-    hits = []
-    for item in response[0]:
-        entity = dict(item.get("entity") or {})
-        chunk_id = entity.get("chunk_id") or str(item.get("id", ""))
-        if not chunk_id:
-            continue
-        entity["chunk_id"] = chunk_id
-        entity["score"] = float(item.get("distance", 0.0) or 0.0)
-        entity["retrieval_source"] = "hyde"
-        if "part" in entity:
-            try:
-                entity["part"] = int(entity["part"])
-            except (TypeError, ValueError):
-                entity["part"] = 1
-        hits.append(entity)
     logger.info(f"HyDE 混合检索命中 {len(hits)} 条")
     return hits
 
@@ -102,7 +60,7 @@ def node_search_embedding_hyde(state: QueryGraphState) -> QueryGraphState:
     # TODO 3. 调用 LLM 生成假设性回答
     hyde_answer = call_llm_hyde(rewritten_query)
 
-    # TODO 4. 生成失败则该路置空，否则进行混合检索
+    # TODO 4. 生成失败则该路置空，否则进行混合检索（含 content_type 降级）
     if hyde_answer is None:
         logger.warning(f"[{session_id}] HyDE 生成失败，该路返回空列表")
         chunks = []
