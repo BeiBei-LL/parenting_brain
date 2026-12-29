@@ -24,6 +24,13 @@ _NODE_NAME_TO_CN: Dict[str, str] = {
     "node_metadata_extract": "元数据抽取",
     "node_bge_embedding": "向量生成",
     "node_import_milvus": "导入向量库",
+    "node_query_confirm": "确认查询意图",
+    "node_search_embedding": "切片检索",
+    "node_search_embedding_hyde": "切片检索(假设性回答)",
+    "node_web_search_mcp": "联网搜索",
+    "node_rrf": "多路融合排序",
+    "node_rerank": "重排序",
+    "node_answer_output": "生成答案",
     "END": "处理完成",
     "__end__": "处理完成",
 }

@@ -3,7 +3,7 @@ name: dev-conventions
 description: 育儿知识库项目开发规范。写代码、实现节点、新增接口或配置、评审代码时必须遵守。触发词：写代码、实现节点、新增接口、新增配置、评审代码、开发规范、编码规范。
 ---
 
-# 育儿知识库 开发规范（v0.3 · 持续维护）
+# 育儿知识库 开发规范（v0.4 · 持续维护）
 
 > 维护规则：每完成一个模块验收，如产生新的约定，追加/修订对应条目，并在文末「变更记录」记一笔。本文件是项目唯一的开发规范来源；与 `docs/01-概要设计总纲.md` 冲突时以本文件为准并回头修订总纲。2026-12-28 审核结论（总纲 §10 D1–D8）已合入本版。
 
@@ -64,13 +64,14 @@ def node_xxx(state: QueryGraphState):
 - 通过 `load_prompt("name", var1=..., var2=...)` 加载，禁止在代码里拼长 prompt 字符串。
 - **字面大括号必须双写**：`load_prompt` 内部执行 `raw_prompt.format(**kwargs)`，prompt 里出现的 JSON 输出示例等字面 `{` `}` 要写成 `{{` `}}`（渲染后恢复单括号）；否则会 `KeyError`/`ValueError`。无占位符的固定话术加载时不传 kwargs。
 - prompt 改动要同步该节点的验收用例，纳入 SPEC 的「验收用例」。
-- 固定话术（不改写、不交给 LLM）：`safety_fallback.prompt`（高风险）、`out_of_scope_fallback.prompt`（非育儿拒答），同样放 `common/prompt/`。
+- 固定话术（不改写、不交给 LLM）：`safety_fallback.prompt`（高风险）、`out_of_scope_fallback.prompt`（非育儿拒答）、`no_result_fallback.prompt`（检索全空兜底，M2），同样放 `common/prompt/`。
 
 ## 6. State 规范
 
 - `processor/<x>_processor/state.py`：`TypedDict` 类 + 默认字典 + `create_<x>_default_state(**overrides)`（深拷贝后 update）。
 - 新增 state 字段必须同步：TypedDict 注解、默认值、`docs/02-数据对象设计.md`、SPEC 数据结构章节。
-- 节点返回 `state`（原地修改）；不要新建一个 dict 丢掉其他节点写入的字段。
+- 串行节点返回 `state`（原地修改）；不要新建一个 dict 丢掉其他节点写入的字段。
+- **LangGraph 并行分支例外（M2 沉淀）**：同一 super step 并行执行的多个节点（如检索图的三路检索）**只能返回本路写入字段的部分 dict**（如 `{"embedding_chunks": chunks}`），不得返回完整 `state`；`state` 同时有 `TypedDict` 与默认值字典，允许返回部分键。否则并行节点对 `session_id`、`is_stream` 等共享键各写一次，LangGraph 会按「同键多值」报 `InvalidUpdateError`。下游汇聚节点（如 `node_rrf`）再统一读齐各路字段。
 
 ## 7. 日志与异常
 
@@ -82,7 +83,8 @@ def node_xxx(state: QueryGraphState):
 ## 8. 接口与 SSE
 
 - 请求/响应模型用 Pydantic `BaseModel` + `Field(...)`；必填用 `...`。
-- SSE 事件名固定：`ready`（`{}`）、`delta`（`{"delta": "..."}`）、`final`（`{"answer": ..., "status": "completed", "intent": ..., "sources": [...], "image_urls": [...]}`）、`error`（`{"error": "..."}`）。
+- SSE 事件名固定：`ready`（`{}`）、`progress`（`{"status": "...", "done_list": [...], "running_list": [...]}`，由 `task_utils._push_progress` 推送，兼容事件、前端可忽略）、`delta`（`{"delta": "..."}`）、`final`（`{"answer": ..., "status": "completed", "intent": ..., "sources": [...], "image_urls": [...]}`）、`error`（`{"error": "..."}`）。
+- 固定话术短路与检索全空兜底：`delta` 一次性推送全文（不逐字流式），之后接口层再推 `final`；固定话术期间不调用 LLM。
 - 流式接口：`POST /query` 立即返回 `session_id`，后台跑图；客户端再 `GET /stream/{session_id}` 订阅。
 - 错误响应结构统一 `{"error": "..."}`；HTTP 状态码语义正确。
 
@@ -119,6 +121,7 @@ def node_xxx(state: QueryGraphState):
 - 固定话术从 `common/prompt/safety_fallback.prompt` / `out_of_scope_fallback.prompt` 读取；禁止在代码里临时改写文案。
 - 仍然要：写 MongoDB 历史（`intent` 字段标记）、通过 SSE 正常推送 delta/final。
 - 固定话术必须包含"建议联系专业机构/就医，紧急情况拨打当地急救或报警电话"之类的安全提示。
+- 检索全空（`parenting_qa` 且 `reranked_docs==[]`）：不调用 LLM，`answer` 取 `no_result_fallback.prompt`，`sources=[]`、`image_urls=[]`、`prompt=""`，仍写历史并推送 SSE（D17/Q6）。
 
 ## 13. 任务状态与内容浏览（D4 / D7）
 
@@ -138,6 +141,8 @@ def node_xxx(state: QueryGraphState):
 - [ ] 运行验收用例通过（至少 1 条正常 + 1 条异常 + 1 条高风险兜底）
 - [ ] 验收记录如实回填：未真实执行的用例写「待执行（未验证）」，mock 的写「部分验证（mock）」，不得把没跑的写成「通过」；依赖外部服务（MinerU/VLM）的用例单独标注
 - [ ] 新增的 `api/*.py` 入口已加 `sys.path` 头部；未在 `*_config.py` 里重复 `load_dotenv()`；`.prompt` 中字面大括号已双写
+- [ ] LangGraph 并行分支节点只返回本路字段的部分 dict，未返回完整 `state`（M2）
+- [ ] 固定兜底话术（`safety_fallback` / `out_of_scope_fallback` / `no_result_fallback`）期间不调用 LLM、不走向量检索，仍写历史并推 SSE（M2）
 
 ## 15. 服务入口与启动（M1 沉淀）
 
@@ -157,8 +162,18 @@ def node_xxx(state: QueryGraphState):
 - `generate_embeddings(texts)` 返回 `{"dense": [...], "sparse": [...]}`：`dense` 为 1024 维 list[float]（长度必须 1024，否则 `ValueError`）；`sparse` 的 key 统一转 `int`（`dict[int, float]`）并走 `normalize_sparse_vector`；空 sparse 只告警。
 - chunk 向量文本 = `article_title + "\n" + content`；doc 向量文本 = `article_title + "\n" + scenario`；分批大小 5。
 
+## 17. 检索问答链路（M2 沉淀）
+
+- 检索图 `processor/query_processor/main_graph.py`：`node_query_confirm` → 条件边（`answer` 非空短路到 `node_answer_output`，否则并行三路 `node_search_embedding` / `node_search_embedding_hyde` / `node_web_search_mcp`）→ `node_rrf` → `node_rerank` → `node_answer_output`。并行三节点只返回本路字段 dict（见 §6）。
+- 入口 `api/query_service.py`（8001）顶部带 `sys.path` 头部；`/query` 流式时先建 SSE 队列再 `BackgroundTasks` 跑图，`/stream/{session_id}` 订阅；`/history/{session_id}` 读/删；参数默认值见 SPEC-M2 §4（`is_stream=True`，历史 `limit=50`）。
+- Reranker 用 `FlagEmbedding.FlagReranker(model_name_or_path=..., devices=reranker_config.device, use_fp16=bool(fp16))` 懒加载单例（`devices` 而非 `device`）；**加载可能在 `compute_token_number` 阶段触发**，所以节点的重排降级 try/except 要覆盖「加载 + 分词 + 打分」整个流程（失败降级 `rrf_chunks` 前 5 条，`__rerank_score__=0.0`）。
+- 历史集合名 `chat_history` 作为常量 `HISTORY_COLLECTION = "chat_history"` 写在 `utils/clients/mongo_history_utils.py`（D17/Q9，不另加环境变量）；`get_recent_messages` 返回时间正序；user 消息保存 `rewritten_query`（`intent=""`、`filters` 全 None、`sources=[]`）。
+- `chat.html` 原生 HTML/CSS/JS：会话 ID 存 `localStorage`，`EventSource` 监听 `ready/progress/delta/final/error`；所有文本用 `textContent` 写入防 XSS；答案用 `white-space: pre-wrap`，不做 Markdown 富文本渲染（D17/Q8）。
+- 固定话术三件套：`safety_fallback` / `out_of_scope_fallback` / `no_result_fallback`，加载时不传 kwargs；空检索不调 LLM（D17/Q6/Q7）。
+
 ## 变更记录
 
 - 2026-12-28 v0.1 初稿（阶段 1 概要设计产出，待审核）
 - 2026-12-28 v0.2 审核通过：合入 D1–D8（LLM 百炼 qwen-flash、MCP 默认关闭、VLM 图片摘要启用、content.html 只读页、集合名 `parenting_chunks`/`parenting_docs`、枚举兜底、内存任务状态、高风险固定话术）；新增 §11 枚举兜底、§12 安全兜底、§13 任务状态与内容浏览；SSE final 增加 `intent`/`sources`；Mongo 集合统一 `chat_history`
 - 2026-12-28 v0.3 M1 验收沉淀：§4 补“`.env` 只在 `common/config/__init__.py` 统一加载”；§5 补“prompt 字面大括号双写”；新增 §15 服务入口 `sys.path`、§16 BGE-M3 向量化（FlagEmbedding 适配、1024 维校验、sparse key 转 int）；§14 自检清单补“验收记录不得虚报/入口/配置加载/prompt 大括号”三条（对应 D12–D16）
+- 2026-12-28 v0.4 M2 验收沉淀：§5/§12 补第三个固定话术 `no_result_fallback.prompt`（检索全空不调 LLM）；§6 补“LangGraph 并行分支节点只返回本路字段部分 dict，不返回完整 state”；§8 补 `progress` 兼容事件与兜底话术一次性推 delta；§14 自检清单补并行返回与固定话术两条；新增 §17 检索问答链路（检索图、query_service 8001、FlagReranker `devices` 与降级覆盖范围、Mongo 历史常量、chat.html 防 XSS）（D17）

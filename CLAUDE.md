@@ -6,10 +6,10 @@
 ## 设计文档地图
 - 需求：`docs/requirements/需求说明.md`
 - 环境部署：`docs/00-环境部署手册.md`（阶段 2.5：uv/依赖/中间件/模型/`.env`/冒烟验收）
-- 决策记录：`docs/00-决策记录.md`（D1–D16 已确认）
+- 决策记录：`docs/00-决策记录.md`（D1–D19 已确认）
 - 概要设计总纲：`docs/01-概要设计总纲.md`（v1.0 已审核）
-- 数据对象设计：`docs/02-数据对象设计.md`（v1.0 已审核）
-- 模块 SPEC：`docs/03-SPEC-M1-内容导入链路.md`（v1.0 已审核、**M1 已实现**：用例 1/3/4/6/7 通过，用例 5 部分 mock 验证，用例 2 带图 PDF + MinerU/VLM 待补跑）；下一份 `docs/03-SPEC-M2-*.md`
+- 数据对象设计：`docs/02-数据对象设计.md`（v1.0 已审核；§9 已补 `no_result_fallback.prompt`）
+- 模块 SPEC：`docs/03-SPEC-M1-内容导入链路.md`（v1.0 已审核、**M1 已实现**：用例 1/3/4/6/7 通过，用例 5 部分 mock 验证，用例 2 带图 PDF + MinerU/VLM 待补跑）；`docs/03-SPEC-M2-检索问答链路.md`（**v1.0 已审核冻结、M2 已实现**：用例 1/2/3/4/5/6/9/10 通过，用例 7/8 部分验证（mock））；`docs/03-SPEC-M3-内容浏览链路.md`（**v1.0 已审核冻结**，Q1–Q10 全部确认；只读内容浏览页 `content.html` + `/contents`、`/contents/{doc_id}`；下一步按附录 A 实施指令交 Claude Code + DeepSeek 实现 M3）
 - 参照项目（只读）：`D:\Project\project_01\shopkeeper_brain`
 
 ## 强制工作流（必须遵守）
@@ -36,13 +36,14 @@ uv run .venv/Scripts/python.exe api/test.py
 - 集合：Milvus `parenting_chunks` / `parenting_docs`；MongoDB `parenting_kb.chat_history`；MinIO bucket 取 `MINIO_BUCKET_NAME`
 - 页面：`import.html`（8000）、`chat.html` + `content.html` 只读浏览（8001）
 - 枚举：`common/constants/enums.py`；非法/缺失 → `其他`，跨范围 → `通用`；过滤具体值自动并入 `通用`
-- 高风险（自伤/虐待/性侵/急症）与非育儿 → 固定话术短路，不检索、不让 LLM 生成；话术在 `common/prompt/safety_fallback.prompt` / `out_of_scope_fallback.prompt`
+- 高风险（自伤/虐待/性侵/急症）与非育儿 → 固定话术短路，不检索、不让 LLM 生成；话术在 `common/prompt/safety_fallback.prompt` / `out_of_scope_fallback.prompt`；检索全空时也不调 LLM，用 `no_result_fallback.prompt`（M2，D17/Q6/Q7）
 - 导入任务状态仅内存（重启丢失可接受，D7）
 - 配置全走 `common/config/*_config.py` + `.env`，禁止硬编码；`.env` 只在 `common/config/__init__.py` 统一 `load_dotenv(PROJECT_ROOT / ".env")`，其他 config 不重复调用
 - `api/*.py` 入口顶部（业务 import 前）加 `sys.path.insert(0, str(Path(__file__).resolve().parents[1]))`，保证直接 `python api/xxx.py` 可运行
 - BGE-M3 向量化用 `FlagEmbedding.BGEM3FlagModel`（返回 `{"dense":[...],"sparse":[...]}`，dense 1024 维校验，sparse key 转 int）；不用 `pymilvus.model`
 - 提示词 `common/prompt/*.prompt` 中字面 JSON 示例的大括号要双写 `{{ }}`（`load_prompt` 用 `str.format`）
 - 依赖由 `uv` 管理（`pyproject.toml` + `uv.lock`，清华源）；运行环境与冒烟见 `docs/00-环境部署手册.md`；环境统一在阶段 2.5 完成，之后每模块增量 `uv add`
-- 节点：`@node_log` + 7 步 TODO；子步骤 `@step_log`
+- 节点：`@node_log` + 7 步 TODO；子步骤 `@step_log`；**LangGraph 并行分支节点只返回本路字段的部分 dict（如 `{"embedding_chunks": chunks}`），不能返回完整 state**，串行节点可原地修改并返回 state（M2 沉淀）
+- 检索问答：`api/query_service.py`（8001）；`chat.html` 原生 HTML，`EventSource` 监听 `ready/progress/delta/final/error`，文本一律 `textContent` 写入防 XSS
 - 提示词：`common/prompt/*.prompt` + `load_prompt()`
 - 目录：`api/ common/ processor/ utils/ page/ doc/ docs/ .claude/`
