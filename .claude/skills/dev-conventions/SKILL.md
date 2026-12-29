@@ -3,7 +3,7 @@ name: dev-conventions
 description: 育儿知识库项目开发规范。写代码、实现节点、新增接口或配置、评审代码时必须遵守。触发词：写代码、实现节点、新增接口、新增配置、评审代码、开发规范、编码规范。
 ---
 
-# 育儿知识库 开发规范（v0.7 · 持续维护）
+# 育儿知识库 开发规范（v0.8 · 持续维护）
 
 > 维护规则：每完成一个模块验收，如产生新的约定，追加/修订对应条目，并在文末「变更记录」记一笔。本文件是项目唯一的开发规范来源；与 `docs/01-概要设计总纲.md` 冲突时以本文件为准并回头修订总纲。2026-12-28 审核结论（总纲 §10 D1–D8）已合入本版。
 
@@ -146,6 +146,7 @@ def node_xxx(state: QueryGraphState):
 - [ ] Milvus 标量过滤的字符串值（`doc_id` / `file_title` / 筛选值）已过 `escape_milvus_string`；接口响应与页面不返回向量字段、`file_title`、`.env` 键名（M3）
 - [ ] 只读内容浏览接口参数（`page`/`page_size`）越界自动纠正不报 422；筛选非法枚举返回 200 空结果（M3，D19）
 - [ ] 大 PDF 切分的页数阈值/总页数阈值统一走 `mineru_config` + `normalize_split_limits`（代码钳制 ≤200），节点内不硬编码 200/2000；合并后 `{stem}.md` 与 `{stem}/images/` 位置与单次解析一致，下游节点不感知 `parts/`（M1A，D22）
+- [ ] 改 `answer_out.prompt` 等答案类提示词时保留五段标题（无内容写“暂无”）与既有 3 个占位符，不多不少；切片预处理（标题归一化）/残片过滤作为纯函数插在 `step_1` 后、`step_3` 后，不改 `step_1–step_5` 既有行为且过滤在 `step_5` 编号/备份之前；两份切片产物（JSON 与 Milvus）的 `chunk_id` 仍从 `#0000` 连续（M2A，D24）
 
 ## 15. 服务入口与启动（M1 沉淀）
 
@@ -203,6 +204,14 @@ def node_xxx(state: QueryGraphState):
 - 验收证据点：日志含 `PDF 切分计划：总页数=…，单片上限=…，片数=…，计划=…`、`第 i/n 片：页 a-b，切点来源=outline/hard/end`、`第 i/n 片解析完成：页 a-b，耗时 …s`、`分片结果合并完成：片数=…，字符数=…，图片数=…，重名改写=…，去重=…`；`parts/` 下有 `part_01.pdf`、`part_02.pdf` 与对应解压目录；Milvus 切片数 = `docs.chunk_count` 且 `chunk_id` 从 `#0000` 连续到末尾；MinIO `images/{stem}/` 图片数与合并摘要一致、`raw/{task_id}/原PDF` 存在。整本 300 页约 610s（MinerU 两片 65.8s/32.7s + 拆片/合并/下游）。
 - 单测要点：`plan_pdf_parts` 不变量（起点 1、终点 total、相邻连续、每片 `1~max`）、`normalize_split_limits` 钳制、`merge_part_outputs` 去重/改名/缺 md 抛 `RuntimeError`、`step_2_plan_split` 超总页数抛 `ValueError`；mock 用例（重试/失败不合并）如实写「部分验证（mock）」。
 
+## 21. 答案精细度与切片修复（M2A 沉淀）
+
+- `answer_out.prompt`（v1.1）规则：先答后展（【详细解释】开头 1–3 句给结论）；按题型裁剪——事实/列举型（是什么/哪几种/有哪些/区别）在【详细解释】逐条列全要点，参考内容只是目录/标题时照标题逐条列、**不得替每条补写正文**，【方法建议】【沟通话术】【注意事项】写“暂无”；咨询型（怎么办/如何引导/怎么沟通）保留完整五段；只依据参考内容、不补充常识性扩展；全文一般 ≤500 字（验收放宽 ≤600）；【参考来源】只列实际用到的、≤3 条；五段标题始终保留（M2 用例 1 兼容）；占位符仍只有 `{context}` `{history}` `{question}`。
+- 切片标题归一化（`node_document_split.py::step_1b_normalize_chapter_headings`，纯字符串）：`#{2,6}` 级且匹配 `^(#{2,6})\s+(面对.+?孩子[，,].*?妙招)\s*$` 的行改写为 `# {标题}`（`MAJOR_SECTION_HEADING_PATTERN`）；跳过 ``` / ~~~ 围栏代码块；只改内存中的 `md_content`（作为局部变量传给 `step_2`），**不回写 md 文件**；已在 `#` 一级的行天然不匹配，函数幂等；`promoted` 计数写 info 日志。根因是 MinerU 把“面对表现型孩子 / 面对思考型孩子”标成 `##`，标题栈被覆盖导致 28 个切片丢父标题。
+- 章标题残片过滤（`step_3b_drop_chapter_title_residue`，纯列表）：取 `body` 时若 `content` 首行 `strip()` 以 `#` 开头则剥掉首行（细切块 `title` 带 `_1` 后缀、首行是父标题，**不能**用 `title + "\n"` 去切）；`body` 非空行仅 1 行 + 长度 < `RESIDUE_MAX_BODY_CHARS`(50) + 匹配 `^第[一二三四五六七八九十百零〇两0-9]+章(\s|$)` + 不含 `![` → 丢弃；`dropped` 非空写 info 日志（最多前 5 个 title）；过滤后为空抛 `ValueError("切片过滤后为空")`；在 `step_3` 后、`step_4`/`step_5` 之前执行，保证 `chunk_id` 连续重排与备份 JSON 一致。
+- 重导与评估留痕：改切片逻辑后用现有 `POST /upload` 按整本重传（同 `file_title` 先删后插，幂等），不写重导脚本、不清理旧 MinIO 对象；重导前 `cp eval/qa_result.csv eval/qa_result_before_ac.csv`；重导后核对 chunks 数 = `docs.chunk_count`、`chunk_id` 连续、title 断言（含修复父标题的块数、旧标题残留 0、无单行 `第X章` 残片）；评估前后对比表写进 SPEC 验收记录并如实标注空值题。
+- 指标口径提醒：Ragas `context_precision` 只用「问题 + GT + 每条上下文」判 0/1 后按名次算 AP，**不看答案**；答案长度/扩写影响的是 `answer_correctness` / `answer_relevancy`。只覆盖 GT 一部分的上下文基本判 0，所以“总览/列举”类问题需要目录/序言类能一次给全的块排前面。诊断 Ragas 低分先拆“召回（哪些块、什么名次）”与“答案（是否扩写、是否编造）”，再定改 prompt / 改重排 / 修切片。
+
 ## 变更记录
 
 - 2026-12-28 v0.1 初稿（阶段 1 概要设计产出，待审核）
@@ -212,3 +221,4 @@ def node_xxx(state: QueryGraphState):
 - 2026-12-29 v0.5 M3 验收沉淀：§14 自检清单补 `escape_milvus_string` / 不泄露向量字段 / 参数越界纠正与非法枚举空结果两条（D19）；新增 §18 内容浏览链路（字段白名单常量、三个只读 Milvus 函数、7 个纯函数与 3 路由、`content_constants` 不新增依赖、`content.html` 交互与防 XSS、单文档时换页用例如实标注）（D20）
 - 2026-12-29 v0.6 M1 用例 2 补验沉淀：新增 §19 带图 PDF 导入与 MinerU 上限（200 页限制与节选法、`node_md_img` 全链路证据点、失败任务 running_tasks 残留为已知展示小瑕疵、运行产物不提交）（D21）
 - 2026-12-29 v0.7 M1A 验收沉淀：§14 自检补“切分阈值走 config/钳制、合并后下游不感知 parts/”一条；新增 §20 大 PDF 切分导入（触发与上限、顶层书签切点算法、逐片解析与重试/超时、合并与图片去重改名、失败原子性、pypdf 与两个环境变量、验收证据点与单测要点）（D22/D23）
+- 2026-12-29 v0.8 M2A SPEC 审核沉淀：§14 自检补“答案类 prompt 保留五段+3 占位符 / 切片纯函数插桩位置与 chunk_id 连续”一条；新增 §21 答案精细度与切片修复（answer_out v1.1 规则、标题归一化、章标题残片过滤、重导与评估留痕、Ragas 指标口径提醒）（D24）

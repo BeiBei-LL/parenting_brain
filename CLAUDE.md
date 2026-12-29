@@ -6,10 +6,10 @@
 ## 设计文档地图
 - 需求：`docs/requirements/需求说明.md`
 - 环境部署：`docs/00-环境部署手册.md`（阶段 2.5：uv/依赖/中间件/模型/`.env`/冒烟验收）
-- 决策记录：`docs/00-决策记录.md`（D1–D23 已确认）
+- 决策记录：`docs/00-决策记录.md`（D1–D24 已确认）
 - 概要设计总纲：`docs/01-概要设计总纲.md`（v1.0 已审核）
 - 数据对象设计：`docs/02-数据对象设计.md`（v1.0 已审核；§9 已补 `no_result_fallback.prompt`）
-- 模块 SPEC：`docs/03-SPEC-M1-内容导入链路.md`（v1.0 已审核、**M1 已实现**：用例 1/2/3/4/6/7 通过，用例 5 部分 mock 验证；用例 2 于 2026-12-29 用 6 页含图节选 PDF 补跑通过，MinerU 在线 API 单文件上限 200 页）；`docs/03-SPEC-M2-检索问答链路.md`（**v1.0 已审核冻结、M2 已实现**：用例 1/2/3/4/5/6/9/10 通过，用例 7/8 部分验证（mock））；`docs/03-SPEC-M3-内容浏览链路.md`（**v1.0 已审核冻结、M3 已实现**：用例 1/2/3/4/5/6/8/9/10 通过，用例 7 部分验证（mock）；下一步 M4 可选评估（Ragas）或项目收尾）；`docs/03-SPEC-M1A-大PDF切分导入.md`（**v1.0 已审核冻结、M1A 已实现**：用例 1/2/3/5/6/7/8/9/10 通过，用例 4 部分验证（mock）；大 PDF 自动切分→逐片 MinerU→合并，下游无感知；库内现有 3 篇文档 / 304 条切片；剩余可选：M4 Ragas 评估或 README/收尾）
+- 模块 SPEC：`docs/03-SPEC-M1-内容导入链路.md`（v1.0 已审核、**M1 已实现**：用例 1/2/3/4/6/7 通过，用例 5 部分 mock 验证；用例 2 于 2026-12-29 用 6 页含图节选 PDF 补跑通过，MinerU 在线 API 单文件上限 200 页）；`docs/03-SPEC-M2-检索问答链路.md`（**v1.0 已审核冻结、M2 已实现**：用例 1/2/3/4/5/6/9/10 通过，用例 7/8 部分验证（mock））；`docs/03-SPEC-M3-内容浏览链路.md`（**v1.0 已审核冻结、M3 已实现**：用例 1/2/3/4/5/6/8/9/10 通过，用例 7 部分验证（mock）；下一步 M4 可选评估（Ragas）或项目收尾）；`docs/03-SPEC-M1A-大PDF切分导入.md`（**v1.0 已审核冻结、M1A 已实现**：用例 1/2/3/5/6/7/8/9/10 通过，用例 4 部分验证（mock）；大 PDF 自动切分→逐片 MinerU→合并，下游无感知；库内现有 3 篇文档 / 304 条切片）；`docs/03-SPEC-M2A-答案精细度与切片修复.md`（**v1.0 已审核冻结、待实现**（D24）：A=重写 `answer_out.prompt` 先答后展/按题型裁剪/不扩写；C=`node_document_split` 标题层级归一化 + 章标题残片过滤 → 重导《儿童性格心理学》（预期 289→288 切片）→ 重跑 Ragas 10 题对比；Ragas 评估基线：9 条有效样本 answer_correctness 0.61、Q1/Q6 context_precision 0.38/0.64；低分方向① `query_confirm` content_type 过滤另批；剩余可选：M4 评估收尾 / README）
 - 参照项目（只读）：`D:\Project\project_01\shopkeeper_brain`
 
 ## 强制工作流（必须遵守）
@@ -26,8 +26,8 @@
 uv run .venv/Scripts/python.exe api/file_import_service.py
 # 检索服务 :8001
 uv run .venv/Scripts/python.exe api/query_service.py
-# Ragas 评估（可选）
-uv run .venv/Scripts/python.exe api/test.py
+# Ragas 评估（10 题，读写 eval/qa.csv → eval/qa_result.csv）
+uv run python eval/eval.py
 ```
 
 ## 关键约定速查

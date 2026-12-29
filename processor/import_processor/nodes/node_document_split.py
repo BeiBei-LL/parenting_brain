@@ -13,6 +13,13 @@ CHUNK_MAX_SIZE = 1000
 CHUNK_SIZE = 600
 CHUNK_OVERLAP = 50
 CHUNK_MIN = 400
+MAJOR_SECTION_HEADING_PATTERN = re.compile(
+    r"^(#{2,6})\s+(面对.+?孩子[，,].*?妙招)\s*$"
+)
+CHAPTER_TITLE_LINE_PATTERN = re.compile(
+    r"^第[一二三四五六七八九十百零〇两0-9]+章(\s|$)"
+)
+RESIDUE_MAX_BODY_CHARS = 50
 
 
 @step_log("document_split.step_1_validate_get_data")
@@ -40,6 +47,35 @@ def step_1_validate_get_data(state):
 
     md_content = md_content.replace("\r\n", "\n").replace("\r", "\n")
     return md_content, file_title, md_path_obj
+
+
+@step_log("document_split.step_1b_normalize_chapter_headings")
+def step_1b_normalize_chapter_headings(md_content: str) -> str:
+    """将匹配的 2-6 级“面对…孩子…妙招”标题提升为一级标题（跳过代码围栏）。"""
+    lines = md_content.split("\n")
+    out_lines = []
+    promoted = 0
+    is_code = False
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            is_code = not is_code
+            out_lines.append(line)
+            continue
+        if is_code:
+            out_lines.append(line)
+            continue
+        match = MAJOR_SECTION_HEADING_PATTERN.match(stripped)
+        if match:
+            out_lines.append(f"# {match.group(2).strip()}")
+            promoted += 1
+            continue
+        out_lines.append(line)
+
+    if promoted:
+        logger.info(f"标题层级归一化：提升 {promoted} 个章节标题为一级标题")
+    return "\n".join(out_lines)
 
 
 @step_log("document_split.step_2_split_document_by_title")
@@ -211,6 +247,43 @@ def step_3_refine_split_and_merge_chunks(chunks):
     return _merge_chunk_content(refine_chunks)
 
 
+@step_log("document_split.step_3b_drop_chapter_title_residue")
+def step_3b_drop_chapter_title_residue(chunks: list[dict]) -> list[dict]:
+    """过滤剥去首行标题后仅剩单行短章标题、且无图片的残片切片。"""
+    kept, dropped = [], []
+
+    for chunk in chunks:
+        content = chunk.get("content") or ""
+        lines = content.splitlines()
+        body_lines_src = (
+            lines[1:]
+            if (lines and lines[0].strip().startswith("#"))
+            else lines
+        )
+        body_lines = [line.strip() for line in body_lines_src if line.strip()]
+        is_residue = (
+            len(body_lines) == 1
+            and len(body_lines[0]) < RESIDUE_MAX_BODY_CHARS
+            and CHAPTER_TITLE_LINE_PATTERN.match(body_lines[0]) is not None
+            and "![" not in body_lines[0]
+        )
+        if is_residue:
+            dropped.append(chunk)
+            continue
+        kept.append(chunk)
+
+    if dropped:
+        titles = "；".join(
+            str(chunk.get("title") or "") for chunk in dropped[:5]
+        )
+        logger.info(
+            f"残片过滤：丢弃 {len(dropped)} 个章标题残片切片：{titles}"
+        )
+    if not kept:
+        raise ValueError("切片过滤后为空")
+    return kept
+
+
 @step_log("document_split.step_4_padding_chunks_metadata")
 def step_4_padding_chunks_metadata(chunks):
     for chunk in chunks:
@@ -243,20 +316,22 @@ def node_document_split(state: ImportGraphState) -> ImportGraphState:
     # TODO 2. 校验并获取 Markdown 内容
     md_content, file_title, md_path = step_1_validate_get_data(state)
 
-    # TODO 3. 按标题栈语义切分
+    # TODO 3. 标题层级归一化
+    md_content = step_1b_normalize_chapter_headings(md_content)
+
+    # TODO 4. 按标题栈语义切分
     chunks = step_2_split_document_by_title(md_content, file_title)
 
-    # TODO 4. 超长细切与短块合并
+    # TODO 5. 超长细切与短块合并 → 章标题残片过滤
     chunks = step_3_refine_split_and_merge_chunks(chunks)
-    step_4_padding_chunks_metadata(chunks)
+    chunks = step_3b_drop_chapter_title_residue(chunks)
 
-    # TODO 5. 生成 chunk_id 并备份 JSON
+    # TODO 6. 补齐元数据 → 分配 chunk_id 并备份 JSON
+    step_4_padding_chunks_metadata(chunks)
     step_5_assign_chunk_ids_and_backup(chunks, md_path, file_title)
 
-    # TODO 6. 写回 state
+    # TODO 7. 写回 state、登记完成并返回
     state["chunks"] = chunks
-
-    # TODO 7. 登记已完成任务并返回
     add_done_task(task_id, "node_document_split")
     logger.info(f"[{task_id}] 文档切分完成，共 {len(chunks)} 个切片")
     return state
